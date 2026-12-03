@@ -1,0 +1,14 @@
+services:
+  web-ui:
+    image: hopper-web:latest
+    container_name: hopper-web-ui
+    restart: unless-stopped        # no init: it handles docker stop itself
+    env_file: stack.env            # it only reads PUID, PGID and TZ
+    ports: ["8380:8380"]
+    volumes:
+      - /volume1/docker/hopper/media:/hoppers      # finds /hoppers/<name>/data/hopper.db
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    cap_add: [SETUID, SETGID]      # to become PUID:PGID, then never again
+    security_opt: ["no-new-privileges:true"]

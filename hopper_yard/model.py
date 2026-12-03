@@ -1,0 +1,262 @@
+"""The things on the board: a Stack of Hoppers, and the Folders and Shares
+they work in. Plain data: no files, no YAML. translate.py reads them from a
+compose file and writes them back.
+
+A Hopper keeps its settings as they're written in compose (None when a
+setting isn't set). What it actually uses, with hopper's defaults filled in
+and relative folders placed beside the input, comes from blueprint.
+
+A Stack's folders aren't stored: Stack.folders() works them out from the
+hoppers every time it's asked, so the folders on the board can never drift
+from the hoppers' settings.
+
+Each share has two hidden folders that matter here. .hopper is hopper's own:
+each hopper's workspace (.hopper/<name>). .hopperyard is hopper-yard's: the
+chain folders between hoppers, one namespace per stack
+(.hopperyard/<stack>/...). A stack of single hoppers never needs it.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from pathlib import PurePosixPath
+
+from . import blueprint
+
+YARD_FOLDER = ".hopperyard"     # in each share: the chain folders between hoppers, by stack
+
+
+@dataclass
+class Mount:
+    """One of a service's volumes: a path on the NAS (source) seen inside the container (target)."""
+    source: str
+    target: str
+
+
+@dataclass(frozen=True)
+class Share:
+    """A shared folder on the NAS (/volume2/movies): a band on the board, and the
+    most a hopper's folders may span, since files move by rename."""
+    path: PurePosixPath
+
+    @property
+    def name(self) -> str:
+        return self.path.name
+
+    def holds(self, folder: PurePosixPath) -> bool:
+        return folder == self.path or folder.is_relative_to(self.path)
+
+
+@dataclass
+class Hopper:
+    """One hopper: its settings as written in compose, and the service it lives in."""
+    name: str | None = None             # HOPPER_NAME
+    input: str | None = None            # HOPPER_INPUT
+    output: str | None = None           # HOPPER_OUTPUT
+    unprocessed: str | None = None      # HOPPER_UNPROCESSED
+    workspace: str | None = None        # HOPPER_WORKSPACE (not drawn)
+    process: str | None = None          # HOPPER_PROCESS
+    process_repo: str | None = None     # HOPPER_PROCESS_REPO
+    postprocess: str | None = None      # HOPPER_POSTPROCESS
+    service: str | None = None          # its compose service
+    mounts: list[Mount] = field(default_factory=list)
+
+    @property
+    def label(self) -> str:
+        """What to call it on the board: its name, or its service while it has none."""
+        return self.name or f"({self.service or '?'})"
+
+    # -- its settings, by the names compose uses ---------------------------------------
+
+    def settings(self) -> dict[str, str | None]:
+        """Its settings, keyed by their HOPPER_ names (None: not set)."""
+        return {blueprint.NAME: self.name, blueprint.INPUT: self.input,
+                blueprint.OUTPUT: self.output, blueprint.UNPROCESSED: self.unprocessed,
+                blueprint.WORKSPACE: self.workspace, blueprint.PROCESS: self.process,
+                blueprint.PROCESS_REPO: self.process_repo, blueprint.POSTPROCESS: self.postprocess}
+
+    def uses(self) -> dict[str, str]:
+        """The settings it actually runs with: hopper's defaults filled in."""
+        return blueprint.fill_in_defaults(self.settings())
+
+    # -- its three folders, as paths -----------------------------------------------------
+
+    @property
+    def input_folder(self) -> PurePosixPath | None:
+        return PurePosixPath(self.input) if self.input else None
+
+    @property
+    def output_folder(self) -> PurePosixPath | None:
+        return self._folder(blueprint.OUTPUT)
+
+    @property
+    def unprocessed_folder(self) -> PurePosixPath | None:
+        return self._folder(blueprint.UNPROCESSED)
+
+    def _folder(self, setting: str) -> PurePosixPath | None:
+        if not self.input:
+            return None                 # a relative folder is placed beside the input
+        return PurePosixPath(self.uses()[setting])
+
+    # -- what it runs --------------------------------------------------------------------
+
+    @property
+    def words(self) -> list[str]:
+        """HOPPER_PROCESS split into words ([] if hopper couldn't read it)."""
+        try:
+            return blueprint.split_process(self.uses()[blueprint.PROCESS])
+        except ValueError:
+            return []
+
+    @property
+    def module(self) -> str:
+        """What runs, in words: a repo, the folder mounted at /process, or a built-in."""
+        first = self.words[0] if self.words else "?"
+        kind = blueprint.module_kind(first)
+        if kind == "built-in":
+            return f"built-in {first}"
+        if kind == "unknown":
+            return f"unknown ({first!r})"
+        if self.process_repo:
+            pinned = "@" in self.process_repo.rsplit("/", 1)[-1]
+            return self.process_repo + ("" if pinned else " (unpinned)")
+        mounted = [m.source for m in self.mounts if m.target == blueprint.PROCESS_DIR]
+        return mounted[0] if mounted else "the module at /process"
+
+    @property
+    def arguments(self) -> list[str]:
+        return self.words[1:]
+
+    @property
+    def steps(self) -> list[list[str]] | None:
+        """HOPPER_POSTPROCESS split into steps; None when unset (hopper then runs
+        every script in /postprocess)."""
+        if not self.postprocess or not self.postprocess.strip():
+            return None
+        try:
+            return blueprint.split_steps(self.postprocess)
+        except ValueError:
+            return []
+
+    # -- where it works ------------------------------------------------------------------
+
+    @property
+    def shares(self) -> list[Share]:
+        """The shares it mounts: each mounted at its own path on the NAS, which is
+        how hopper's shares are mounted (the Docker socket aside)."""
+        return [Share(PurePosixPath(m.source)) for m in self.mounts
+                if m.source and m.source == m.target and m.source != blueprint.DOCKER_SOCKET]
+
+    def share_of(self, folder: PurePosixPath | None) -> Share | None:
+        """The share it mounts that holds a folder, if any."""
+        if folder is None:
+            return None
+        return next((share for share in self.shares if share.holds(folder)), None)
+
+    @property
+    def share(self) -> Share | None:
+        """The share it works in: the one holding its input, else the first it mounts."""
+        return self.share_of(self.input_folder) or (self.shares[0] if self.shares else None)
+
+
+@dataclass
+class Folder:
+    """A folder on the board, and how the hoppers use it.
+
+    Its role follows from its edges: a source is watched and filled by no
+    hopper (Syncthing's _download), a sink is filled and watched by none
+    (sorted), a folder passed through is both, and a folder that fans out is
+    filled by one hopper while hoppers watch folders inside it.
+    """
+    path: PurePosixPath
+    watched_by: list[str] = field(default_factory=list)     # its input (more than one is a problem)
+    filled_by: list[str] = field(default_factory=list)      # its output, or an output holding it
+    set_aside_by: list[str] = field(default_factory=list)   # its unprocessed folder
+    named: bool = False                 # solid on the board: a hopper names it, and it isn't a chain folder
+    fans_out: bool = False              # hoppers watch folders inside it
+
+    @property
+    def is_chain_folder(self) -> bool:
+        """A folder between hoppers, made and named by hopper-yard (under .hopperyard)."""
+        return YARD_FOLDER in self.path.parts
+
+    @property
+    def stack(self) -> str | None:
+        """The stack whose namespace a chain folder is in (.hopperyard/<stack>/...)."""
+        parts = self.path.parts
+        if YARD_FOLDER not in parts:
+            return None
+        after = parts.index(YARD_FOLDER) + 1
+        return parts[after] if after < len(parts) else None
+
+    @property
+    def role(self) -> str:
+        filled = bool(self.filled_by or self.set_aside_by)
+        watched = bool(self.watched_by)
+        if filled and watched:
+            return "passed through"
+        if watched:
+            return "source"
+        if filled and self.fans_out:
+            return "fans out"
+        if filled:
+            return "sink"
+        return "orphan"
+
+
+@dataclass
+class Stack:
+    """One stack: one compose file holding a group of hoppers and its web UI."""
+    name: str | None = None             # compose's top-level name:, the stack's name
+    file: str | None = None             # its compose file
+    hoppers: list[Hopper] = field(default_factory=list)
+    web_ui: str | None = None           # the service running its web UI (hopper-web)
+    other_services: list[str] = field(default_factory=list)   # kept as they are, not modelled
+    source: str = ""                    # the file's text when read: saving changes only what differs
+
+    def hopper(self, name: str) -> Hopper:
+        for hopper in self.hoppers:
+            if hopper.name == name:
+                return hopper
+        raise KeyError(f"no hopper called {name!r} in the stack")
+
+    def has_hopper(self, name: str) -> bool:
+        return any(hopper.name == name for hopper in self.hoppers)
+
+    def shares(self) -> list[Share]:
+        """Every share its hoppers mount, in the order they're first met."""
+        found: list[Share] = []
+        for hopper in self.hoppers:
+            found += [share for share in hopper.shares if share not in found]
+        return found
+
+    def folders(self) -> dict[PurePosixPath, Folder]:
+        """Every folder its hoppers use, by path, worked out from their settings."""
+        folders: dict[PurePosixPath, Folder] = {}
+
+        def folder(path: PurePosixPath) -> Folder:
+            return folders.setdefault(path, Folder(path))
+
+        for hopper in self.hoppers:
+            if hopper.input_folder is None:
+                continue
+            folder(hopper.input_folder).watched_by.append(hopper.label)
+            folder(hopper.output_folder).filled_by.append(hopper.label)
+            folder(hopper.unprocessed_folder).set_aside_by.append(hopper.label)
+            written = {hopper.input_folder: True,
+                       hopper.output_folder: hopper.output is not None,
+                       hopper.unprocessed_folder: hopper.unprocessed is not None}
+            for path, was_written in written.items():
+                if was_written and not folders[path].is_chain_folder:
+                    folders[path].named = True
+
+        # A watched folder inside a hopper's output is filled by that hopper too:
+        # a fan-out's branches (.hopperyard/<stack>/pass/split/ebooks).
+        for watched in [f for f in folders.values() if f.watched_by]:
+            for parent in watched.path.parents:
+                if parent in folders and folders[parent].filled_by:
+                    for name in folders[parent].filled_by:
+                        if name not in watched.filled_by:
+                            watched.filled_by.append(name)
+                    folders[parent].fans_out = True
+                    break
+        return folders

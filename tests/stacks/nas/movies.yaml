@@ -1,0 +1,31 @@
+services:
+  movies:
+    image: hopper:latest
+    container_name: hopper-movies
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 30s
+    env_file:
+      stack.env
+    environment:
+      HOPPER_NAME: movies
+      HOPPER_INPUT: /volume2/movies/_download
+      HOPPER_OUTPUT: sorted
+      HOPPER_UNPROCESSED: _unsorted
+      HOPPER_PROCESS_REPO: http://gitea.home.lan/hopper/filebot.git
+      HOPPER_PROCESS: >-
+        . TheMovieDB "{ny} {vf}"
+        --file-filter "f.video && minutes >= 3"
+        -non-strict
+      CLEANUP_PATTERNS: >-
+        *.nfo *.sfv *.srr *.url *.lnk *.exe *.md5 *.par2 Thumbs.db .DS_Store
+        *.txt *.jpg *.jpeg *.png *.srt *.sub *.idx
+        *sample.* *sample/** *trailer.* *trailer/**
+      HOPPER_POSTPROCESS: >-
+        cleanup;
+        gotify;
+        jellyfin
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /volume1/docker/hopper/media/movies/data:/data
+      - /volume2/movies:/volume2/movies

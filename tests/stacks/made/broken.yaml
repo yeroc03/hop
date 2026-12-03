@@ -1,0 +1,27 @@
+# A broken pipe: filter's output was changed to sorted, and movies still
+# watches the folder filter used to fill. Check must refuse to deploy it.
+name: broken
+
+services:
+  filter:
+    image: hopper:latest
+    environment:
+      HOPPER_NAME: filter
+      HOPPER_INPUT: /volume2/movies/_download
+      HOPPER_OUTPUT: sorted
+      HOPPER_PROCESS: move *.mkv *.mp4
+    volumes:
+      - /volume1/docker/hopper/broken/filter/data:/data
+      - /volume2/movies:/volume2/movies
+
+  movies:
+    image: hopper:latest
+    environment:
+      HOPPER_NAME: movies
+      HOPPER_INPUT: /volume2/movies/.hopperyard/broken/pass/filter
+      HOPPER_WORKSPACE: /volume2/movies/.hopper/movies
+      HOPPER_OUTPUT: /volume2/movies/sorted
+      HOPPER_UNPROCESSED: /volume2/movies/_unsorted
+    volumes:
+      - /volume1/docker/hopper/broken/movies/data:/data
+      - /volume2/movies:/volume2/movies

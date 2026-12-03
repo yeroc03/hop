@@ -1,0 +1,41 @@
+# YAML that trips up writers. Every byte must come back as it was.
+name: awkward
+
+x-common: &common   # a comment after an anchor
+  HOPPER_OUTPUT: sorted
+  HOPPER_UNPROCESSED: "_unsorted"
+
+x-hopper: &hopper
+  image: ${REGISTRY:-}hopper:${IMAGE_TAG:-latest}
+  restart: unless-stopped
+
+services:
+  filter:
+    <<: *hopper
+    environment:          # list form, as compose also allows
+      - HOPPER_NAME=filter
+      - "HOPPER_INPUT=${MOVIES}/_download"
+      - HOPPER_OUTPUT=.hopperyard/awkward/pass/filter
+      - HOPPER_POSTPROCESS=cleanup "*.nfo"; delete
+    volumes:
+      - type: bind
+        source: ${MOVIES}
+        target: ${MOVIES}
+    labels: {   yard.note: "spaces inside the braces",other: x   }
+
+  movies:
+    <<: *hopper
+    environment:
+      <<: *common
+      HOPPER_NAME: movies
+      HOPPER_INPUT: ${MOVIES}/.hopperyard/awkward/pass/filter
+      HOPPER_WORKSPACE: ${MOVIES}/.hopper/movies
+      HOPPER_UNPROCESSED: ${MOVIES}/_unsorted
+      HOPPER_PROCESS: >-
+        move
+        *.mkv *.mp4   {parent}/video/{name}
+        other/{name}
+      PRICE: $$5	# a tab before this comment
+    volumes: ["${MOVIES}:${MOVIES}"]
+
+  orphan: { image: alpine }  # not a hopper: kept as it is, and no newline at the end

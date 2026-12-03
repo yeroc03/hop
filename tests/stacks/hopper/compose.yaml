@@ -1,0 +1,170 @@
+# hopper-media: the media group, one hopper per share, and the group's web UI.
+# A model to copy.
+#
+#   cp .env.example .env                    # then fill it in
+#   docker compose --profile build build    # builds both images: hopper and hopper-web
+#   docker compose up -d
+#
+# A hopper is a service here and nothing else: nothing to make on the NAS
+# first. Each starts as root, makes its folders and the links /input,
+# /output, /unprocessed and /workspace, then runs as PUID:PGID.
+#
+# The two images come from one commit and carry one tag (IMAGE_TAG), so the
+# hoppers and the UI always agree. They're separate so that updating the UI
+# never restarts a hopper (a restart reruns the job it cut off): to update
+# only the UI, `docker compose up -d ui`.
+#
+# Every setting is in docs/parameters.md; docs/examples.md has more hoppers
+# to copy (a date-stamping inbox, an encode chain, a splitter ...).
+#
+# Each hopper's process module is mounted at /process. These four come from
+# this repo's examples/modules; a module can as well be a clone of a repo
+# of its own, or be cloned by hopper itself, with no /process mount:
+#   HOPPER_PROCESS_REPO: https://gitea.home.lan/doug/hopper-filebot.git@v1.3
+# (docs/scripts.md, "A module from git"). The tools they run (FileBot,
+# beets, ebook-tools) are other projects' images, pulled the first time a
+# job needs them.
+#
+# Two rules for every share (docs/parameters.md, "Mounts"):
+#  - mount it once, whole: the input, output, unprocessed and workspace
+#    folders inside one mount, because files move by rename and Linux
+#    refuses renames between mounts, even two mounts of the same disk;
+#  - mount it at the path it has on the NAS: modules hand the job folder's
+#    path to the tool containers they start, and Docker reads that path on
+#    the NAS, so it has to be the real one.
+#
+# Every message a hopper sends (its own alerts, the notify step, a module's)
+# goes to the places in APPRISE_URLS: one or more Apprise URLs, written as
+# Apprise documents each service (https://appriseit.com/services/), the token
+# from .env (docs/notifications.md).
+#
+# In Portainer: Stacks > Add stack > Repository (this repo), then fill in
+# the variables from .env.example.
+
+name: hopper-media
+
+x-hopper: &hopper
+  image: ${REGISTRY:-}hopper:${IMAGE_TAG:-latest}
+  pull_policy: ${PULL_POLICY:-never}   # never: built here (the build profile below)
+  restart: unless-stopped
+  init: true                      # passes Docker's stop signal on, reaps scripts
+  stop_grace_period: 30s          # time to stop a running job cleanly
+
+x-env: &env                       # every hopper in the group
+  PUID: ${PUID:?set PUID}         # hopper starts as root, sets up, then runs as this user
+  PGID: ${PGID:?set PGID}
+  TZ: ${TZ:-America/New_York}
+  APPRISE_URLS: gotify://gotify.home.lan/${GOTIFY_TOKEN:?set GOTIFY_TOKEN}   # where messages go
+  JELLYFIN_URL: ${JELLYFIN_URL:-}
+  JELLYFIN_TOKEN: ${JELLYFIN_TOKEN:-}
+
+x-filebot: &filebot               # what the FileBot hoppers share
+  FILEBOT_LICENSE: ${FILEBOT_LICENSE:?set FILEBOT_LICENSE}   # base64 -w0 your .psm
+  FILEBOT_IMAGE: rednoah/filebot:latest                      # pin the version you've tested
+
+services:
+  movies:
+    <<: *hopper
+    container_name: hopper-movies
+    environment:
+      <<: [*env, *filebot]
+      HOPPER_NAME: movies
+      HOPPER_INPUT: /volume2/movies/_download     # Syncthing's
+      HOPPER_OUTPUT: sorted                       # beside it: /volume2/movies/sorted
+      HOPPER_UNPROCESSED: _unsorted
+      HOPPER_PROCESS: '. TheMovieDB "{ny} {vf}"'     # . is the module at /process
+      HOPPER_POSTPROCESS: cleanup; notify; jellyfin   # no delete: _download is Syncthing's
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /volume2/movies:/volume2/movies           # the share, once, at its own path
+      - ./examples/modules/hopper-filebot:/process:ro
+      - ${HOPPERS:?set HOPPERS}/media/movies/data:/data
+
+  tv:
+    <<: *hopper
+    container_name: hopper-tv
+    environment:
+      <<: [*env, *filebot]
+      HOPPER_NAME: tv
+      HOPPER_INPUT: /volume2/tv/_download
+      HOPPER_OUTPUT: sorted
+      HOPPER_UNPROCESSED: _unsorted
+      HOPPER_PROCESS: '. TheTVDB "{ny}/{n} - {s00e00} - {t}"'   # same module, other arguments
+      HOPPER_POSTPROCESS: cleanup; notify; jellyfin
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /volume2/tv:/volume2/tv
+      - ./examples/modules/hopper-filebot:/process:ro
+      - ${HOPPERS}/media/tv/data:/data
+
+  music:
+    <<: *hopper
+    container_name: hopper-music
+    environment:
+      <<: *env
+      HOPPER_NAME: music
+      HOPPER_INPUT: /volume2/music/_download
+      HOPPER_OUTPUT: sorted
+      HOPPER_UNPROCESSED: _unsorted
+      HOPPER_POSTPROCESS: cleanup; notify; jellyfin
+      BEETS_IMAGE: lscr.io/linuxserver/beets:latest   # beets' settings: the module's _beets.yaml
+    volumes:                                      # no arguments: HOPPER_PROCESS unset is .
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /volume2/music:/volume2/music
+      - ./examples/modules/hopper-beets:/process:ro
+      - ${HOPPERS}/media/music/data:/data
+
+  books:
+    <<: *hopper
+    container_name: hopper-books
+    environment:
+      <<: *env
+      HOPPER_NAME: books
+      HOPPER_INPUT: /volume2/books/_download
+      HOPPER_OUTPUT: sorted
+      HOPPER_UNPROCESSED: _unsorted
+      HOPPER_POSTPROCESS: |                       # one step per line works too
+        cleanup "*.nfo" "*.url" "*.sfv"
+        calibre-add
+        notify
+      HOPPER_MAX_FILES: "25"                      # ebook-tools is slow
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /volume2/books:/volume2/books
+      - ./examples/modules/hopper-ebooks:/process:ro   # calibre-add: the module's own step
+      - ${HOPPERS}/media/books/data:/data
+
+  # -- the group's web UI ------------------------------------------------------------------
+  # Its own image. Finds every hopper under the group's folder and draws its pipelines;
+  # no Docker socket, no shares, writes nothing but requests (docs/web.md).
+  ui:
+    image: ${REGISTRY:-}hopper-web:${IMAGE_TAG:-latest}
+    pull_policy: ${PULL_POLICY:-never}
+    container_name: hopper-media-ui
+    restart: unless-stopped         # no init: it starts no processes, and stops on SIGTERM itself
+    # The group's folder, at the path it has on the NAS: its name names the group, so the
+    # page's title is "hopper (media)". Add "--read-only" to only look.
+    command: ["--root", "${HOPPERS}/media"]
+    environment:
+      PUID: ${PUID}               # requests are written as the hoppers' user
+      PGID: ${PGID}
+      TZ: ${TZ:-America/New_York}
+    ports: ["8380:8380"]          # or leave out and reach it through NPM; another port: "9000:8380"
+    volumes:
+      - ${HOPPERS}/media:${HOPPERS}/media         # finds <name>/data/hopper.db inside
+    read_only: true               # it writes nothing in its own container
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    cap_add: [SETUID, SETGID]     # to become PUID:PGID, then never again
+    security_opt: ["no-new-privileges:true"]
+
+  # -- the images, built here, never started as services ----------------------------------
+  hopper-image:
+    build: { context: ., target: hopper }
+    image: ${REGISTRY:-}hopper:${IMAGE_TAG:-latest}
+    profiles: ["build"]
+
+  hopper-web-image:
+    build: { context: ., target: web }
+    image: ${REGISTRY:-}hopper-web:${IMAGE_TAG:-latest}
+    profiles: ["build"]

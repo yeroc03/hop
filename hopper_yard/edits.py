@@ -1,0 +1,224 @@
+"""The board's actions on a Stack: what naming a stack, adding a hopper and
+drawing an edge between two hoppers will do.
+
+Each action changes hoppers' settings and nothing else. The folders follow,
+since a Stack works them out from its hoppers. A single setting needs no
+action: set it on the hopper (hopper.output = "sorted").
+
+Nothing cascades silently. Changing a hopper's output breaks the pipe to the
+hopper after it (checks.broken_pipes reports it), and connecting the two again
+is what changes that hopper's input.
+
+The chain folders between hoppers are hopper-yard's, in the share's
+.hopperyard folder, in a namespace of the stack's own:
+
+    .hopperyard/media/pass/filter           filter's output, one hopper's input (series)
+    .hopperyard/media/pass/split/ebooks     one branch of split's output (fan-out)
+    .hopperyard/media/into/movies           movies' input, filled by several (fan-in)
+
+Series and fan-out folders are named after the hopper that fills them, fan-in
+after the one that watches them. A hopper fed from a chain folder keeps its
+own things out of the yard: its workspace goes in the share's .hopper (hopper's
+own folder), and what it sets aside in a real unprocessed folder.
+"""
+from __future__ import annotations
+
+from pathlib import PurePosixPath
+
+from . import blueprint, templates
+from .compose import project_name_problem
+from .model import YARD_FOLDER, Hopper, Mount, Share, Stack
+from .templates import DEFAULT_SETUP, Setup
+from .translate import read_stack
+
+
+class EditError(Exception):
+    """The board can't do that. The message says why, and what to do instead."""
+
+
+# -- the stack ---------------------------------------------------------------------------
+
+def new_stack(name: str, file: str, setup: Setup = DEFAULT_SETUP) -> Stack:
+    """A new, empty stack: its name, its compose file, and the group's web UI."""
+    problem = project_name_problem(name)
+    if problem:
+        raise EditError(problem)
+    return read_stack(templates.new_stack_text(name, setup), file)
+
+
+def name_stack(stack: Stack, name: str) -> None:
+    """Give the stack its name. Only while it has none or no hoppers: each
+    hopper's data folder and the stack's chain folders are under its name."""
+    problem = project_name_problem(name)
+    if problem:
+        raise EditError(problem)
+    if stack.name is not None and stack.name != name and stack.hoppers:
+        raise EditError(f"the stack is already called {stack.name}, and its hoppers keep their "
+                        "data under that name: renaming it would leave their job history behind")
+    stack.name = name
+
+
+# -- hoppers -----------------------------------------------------------------------------
+
+def add_hopper(stack: Stack, name: str, share: str, input: str | None = None,
+               output: str | None = None, unprocessed: str | None = None,
+               process: str | None = None, process_repo: str | None = None,
+               postprocess: str | None = None, setup: Setup = DEFAULT_SETUP) -> Hopper:
+    """Add a hopper to the stack, in a share (its band on the board).
+
+    Its input may be left out, to be set by connecting it to another hopper.
+    Its mounts are the Docker socket, its data folder, and the share.
+    """
+    problem = blueprint.name_problem(name)
+    if problem:
+        raise EditError(problem)
+    if stack.has_hopper(name) or name in stack.other_services or name == stack.web_ui:
+        raise EditError(f"the stack already has a service called {name}")
+    if stack.name is None:
+        raise EditError("name the stack first: its hoppers keep their data under its name")
+    band = Share(PurePosixPath(share))
+    if input is not None and not (input.startswith("$") or band.holds(PurePosixPath(input))):
+        raise EditError(f"{input} isn't in the share {share}")
+
+    hopper = Hopper(name=name, input=input, output=output, unprocessed=unprocessed,
+                    process=process, process_repo=process_repo, postprocess=postprocess,
+                    service=name)
+    hopper.mounts = [Mount(blueprint.DOCKER_SOCKET, blueprint.DOCKER_SOCKET),
+                     Mount(templates.data_folder(setup, stack.name, name), blueprint.DATA_DIR),
+                     Mount(share, share)]
+    stack.hoppers.append(hopper)
+    return hopper
+
+
+def remove_hopper(stack: Stack, name: str) -> None:
+    """Take a hopper out. A hopper it fed is left watching a broken pipe."""
+    stack.hoppers.remove(stack.hopper(name))
+
+
+# -- connecting hoppers ------------------------------------------------------------------
+
+def connect(stack: Stack, upstream: str, downstream: str, branch: str | None = None) -> None:
+    """Make one hopper feed another: an edge drawn from upstream to downstream.
+
+    - With a branch: fan-out. Downstream watches one branch of upstream's
+      output (pass/<upstream>/<branch>); upstream's module decides what goes
+      in each branch.
+    - Downstream already fed from a chain folder by another hopper: fan-in.
+      Every hopper feeding it, upstream too, now fills into/<downstream>.
+    - Downstream with no input, or a chain folder nothing else fills: in
+      series. Upstream's output becomes downstream's input (pass/<upstream>).
+    - Downstream watching a real folder (_download): upstream places its files
+      there too, beside whatever else fills it (fan-in into that folder).
+    """
+    if stack.name is None:
+        raise EditError("name the stack first: its chain folders are under its name")
+    feeder, taker = stack.hopper(upstream), stack.hopper(downstream)
+    if feeder is taker:
+        raise EditError(f"{upstream} can't feed itself")
+    share = feeder.share
+    if share is None:
+        raise EditError(f"{upstream} mounts no share")
+    if share not in taker.shares:
+        raise EditError(f"{downstream} doesn't mount {share.path}, the share {upstream} works in: "
+                        "a pipeline stays in one share, since files move by rename")
+
+    if branch is not None:
+        _fan_out(stack, feeder, taker, share, branch)
+    else:
+        _refuse_if_watched(stack, feeder, taker)
+        current = stack.folders().get(taker.input_folder) if taker.input_folder else None
+        others = [name for name in current.filled_by if name != feeder.name] if current else []
+        if current is not None and current.is_chain_folder and others:
+            _fan_in(stack, feeder, taker, share, current.path)
+        elif current is None or current.is_chain_folder:
+            _in_series(stack, feeder, taker, share)
+        else:
+            feeder.output = taker.input
+    _keep_out_of_the_yard(taker, feeder, share)
+
+
+def insert_before(stack: Stack, new: str, existing: str) -> None:
+    """Put a hopper in front of another: the new one takes over the existing
+    one's input, and feeds it (filter in front of movies, say)."""
+    newcomer, taker = stack.hopper(new), stack.hopper(existing)
+    if newcomer.input is not None:
+        raise EditError(f"{new} already watches {newcomer.input}")
+    set_aside_before = taker.unprocessed_folder
+    newcomer.input, taker.input = taker.input, None
+    if newcomer.unprocessed is None and set_aside_before is not None:
+        newcomer.unprocessed = str(set_aside_before)
+    connect(stack, new, existing)
+
+
+def _in_series(stack: Stack, feeder: Hopper, taker: Hopper, share: Share) -> None:
+    folder = chain_folder(share, stack.name, "pass", feeder.name)
+    feeder.output = folder
+    taker.input = folder
+
+
+def _fan_out(stack: Stack, feeder: Hopper, taker: Hopper, share: Share, branch: str) -> None:
+    if not branch or "/" in branch or branch.startswith("."):
+        raise EditError(f"a branch is one folder's name, not {branch!r}")
+    base = chain_folder(share, stack.name, "pass", feeder.name)
+    for folder in stack.folders().values():
+        if folder.path == PurePosixPath(base) and any(name != taker.name for name in folder.watched_by):
+            raise EditError(f"{folder.watched_by[0]} watches all of {feeder.name}'s output: "
+                            f"connect it to a branch first, then add more branches")
+    if feeder.output_folder != PurePosixPath(base):
+        _refuse_if_watched(stack, feeder, taker)
+        feeder.output = base
+    taker.input = f"{base}/{branch}"
+
+
+def _fan_in(stack: Stack, feeder: Hopper, taker: Hopper, share: Share, shared: PurePosixPath) -> None:
+    for name in stack.folders()[shared].filled_by:
+        if name != feeder.name and stack.hopper(name).output_folder != shared:
+            raise EditError(f"{taker.name} watches a branch of {name}'s output: "
+                            "a branch can't take a second feeder (fan-in into a branch)")
+    into = chain_folder(share, stack.name, "into", taker.name)
+    for hopper in stack.hoppers:
+        if hopper.output_folder == shared:
+            hopper.output = into
+    feeder.output = into
+    taker.input = into
+
+
+def _refuse_if_watched(stack: Stack, feeder: Hopper, taker: Hopper) -> None:
+    """Refuse to move a hopper's output away from hoppers it already feeds."""
+    output = feeder.output_folder
+    if output is None:
+        return
+    for folder in stack.folders().values():
+        inside = folder.path == output or folder.path.is_relative_to(output)
+        watchers = [name for name in folder.watched_by if name != taker.name]
+        if inside and watchers:
+            raise EditError(f"{feeder.name} already feeds {watchers[0]}: to feed both, give each "
+                            "a branch (fan-out), or put a splitter in between")
+
+
+def _keep_out_of_the_yard(taker: Hopper, feeder: Hopper, share: Share) -> None:
+    """A hopper fed from a chain folder would put its workspace and what it sets
+    aside beside that folder, inside .hopperyard (hopper's defaults are beside
+    the input). Give it its workspace in the share's .hopper, as every other
+    hopper has, and an unprocessed folder outside: its feeder's, or the share's."""
+    if taker.input_folder is None or YARD_FOLDER not in taker.input_folder.parts:
+        return
+    if not _outside_the_yard(taker.workspace):
+        taker.workspace = str(share.path / blueprint.WORKSPACE_FOLDER / taker.name)
+    if not _outside_the_yard(taker.unprocessed):
+        outside = feeder.unprocessed_folder
+        if outside is None or YARD_FOLDER in outside.parts:
+            outside = share.path / "_unprocessed"
+        taker.unprocessed = str(outside)
+
+
+def _outside_the_yard(folder: str | None) -> bool:
+    """A folder written as an absolute path, and not inside .hopperyard."""
+    return (folder is not None and blueprint.is_absolute(folder)
+            and YARD_FOLDER not in PurePosixPath(folder).parts)
+
+
+def chain_folder(share: Share, stack: str, kind: str, name: str) -> str:
+    """A folder between hoppers: <share>/.hopperyard/<stack>/pass/<feeder>, or
+    <share>/.hopperyard/<stack>/into/<watcher>."""
+    return str(share.path / YARD_FOLDER / stack / kind / name)

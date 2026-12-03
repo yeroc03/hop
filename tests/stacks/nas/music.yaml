@@ -1,0 +1,25 @@
+services:
+  music:
+    image: hopper:latest
+    container_name: hopper-music
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 30s
+    env_file:
+      stack.env
+    environment:
+      HOPPER_NAME: music
+      HOPPER_INPUT: /volume2/music/_download
+      HOPPER_OUTPUT: sorted
+      HOPPER_UNPROCESSED: _unsorted
+      HOPPER_PROCESS_REPO: http://gitea.home.lan/hopper/beets.git
+      HOPPER_PROCESS: .
+      CLEANUP_PATTERNS: >-
+        *.jpg *.jpeg *.m3u *.log *.cue *.m3u8 *.txt *.nfo Thumbs.db .DS_Store *sample.*
+      HOPPER_POSTPROCESS: >-
+        cleanup;
+        gotify;
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /volume2/music:/volume2/music
+      - /volume1/docker/hopper/media/music/data:/data

@@ -1,0 +1,209 @@
+"""edits: the board's actions, from a new stack to fan-out and fan-in.
+
+Each test checks the hoppers' settings an action leaves, that the stack then
+has no problems (or the one expected), and, where it writes a file, that
+compose accepts it.
+"""
+import unittest
+
+from helpers import STACKS, changed_lines, compose_problem, stack_text
+from hopper_yard import edits
+from hopper_yard.checks import check_stack
+from hopper_yard.edits import EditError
+from hopper_yard.translate import read_stack, write_stack
+
+MOVIES = "/volume2/movies"
+PASS = f"{MOVIES}/.hopperyard/films/pass"     # movies_stack is called films
+
+
+def problems(stack):
+    return [problem.message for problem in check_stack(stack)]
+
+
+def movies_stack():
+    """A new stack with two hoppers in the movies share: filter watching
+    _download, and movies with no input yet."""
+    stack = edits.new_stack("films", "films.yaml")
+    edits.add_hopper(stack, "filter", MOVIES, input=f"{MOVIES}/_download", process="move *.mkv")
+    edits.add_hopper(stack, "movies", MOVIES, output=f"{MOVIES}/sorted")
+    return stack
+
+
+class NewStackTests(unittest.TestCase):
+
+    def test_a_new_stack_is_its_name_and_a_web_ui(self):
+        stack = edits.new_stack("films", "films.yaml")
+        self.assertEqual((stack.name, stack.file, stack.web_ui, stack.hoppers), ("films", "films.yaml", "web-ui", []))
+        self.assertIsNone(compose_problem(write_stack(stack), STACKS / "nas"))
+        self.assertIn('command: ["--root", "/volume1/docker/hopper/films"]', stack.source)
+
+    def test_a_stack_name_compose_refuses(self):
+        with self.assertRaises(EditError):
+            edits.new_stack("Films!", "films.yaml")
+
+    def test_naming_an_unnamed_stack(self):
+        stack = read_stack(stack_text("nas/books.yaml"))
+        edits.name_stack(stack, "media")
+        self.assertTrue(write_stack(stack).startswith("name: media\n"))
+
+    def test_renaming_a_stack_with_hoppers_is_refused(self):
+        with self.assertRaises(EditError):
+            edits.name_stack(read_stack(stack_text("nas/media.yaml")), "films")
+
+
+class AddHopperTests(unittest.TestCase):
+
+    def test_a_new_hopper_is_written_like_the_others(self):
+        stack = read_stack(stack_text("nas/media.yaml"))
+        edits.add_hopper(stack, "camera", MOVIES, input=f"{MOVIES}/_camera", output="sorted",
+                         process='move "{date}/{name}"', postprocess="notify")
+        text = write_stack(stack)
+        self.assertIsNone(compose_problem(text, STACKS / "nas"))
+        removed, added = changed_lines(stack_text("nas/media.yaml"), text)
+        self.assertEqual(removed, [])
+        self.assertEqual(added, [
+            "  camera:",
+            "    image: hopper:latest",
+            "    container_name: hopper-camera",
+            "    restart: unless-stopped",
+            "    init: true",
+            "    stop_grace_period: 30s",
+            "    env_file:",
+            "      stack.env",
+            "    environment:",
+            "      HOPPER_NAME: camera",
+            "      HOPPER_INPUT: /volume2/movies/_camera",
+            "      HOPPER_OUTPUT: sorted",
+            "      HOPPER_PROCESS: 'move \"{date}/{name}\"'",     # yaml-edit's quoting
+            "      HOPPER_POSTPROCESS: notify",
+            "    volumes:",
+            "      - /var/run/docker.sock:/var/run/docker.sock",
+            "      - /volume1/docker/hopper/media/camera/data:/data",
+            "      - /volume2/movies:/volume2/movies",
+        ])
+        camera = read_stack(text).hopper("camera")
+        self.assertEqual((camera.input, camera.output, camera.process), (f"{MOVIES}/_camera", "sorted",
+                                                                         'move "{date}/{name}"'))
+
+    def test_what_add_hopper_refuses(self):
+        stack = read_stack(stack_text("nas/media.yaml"))
+        for name, share, input in (("Bad", MOVIES, None), ("movies", MOVIES, None),
+                                   ("web-ui", MOVIES, None), ("x", MOVIES, "/volume2/tv/_download")):
+            with self.subTest(name=name, input=input), self.assertRaises(EditError):
+                edits.add_hopper(stack, name, share, input=input)
+        with self.assertRaises(EditError):              # an unnamed stack: no data folder for it
+            edits.add_hopper(read_stack(stack_text("nas/books.yaml")), "x", "/volume2/books")
+
+    def test_removing_a_hopper_leaves_a_broken_pipe(self):
+        stack = read_stack(stack_text("made/chain.yaml"))
+        edits.remove_hopper(stack, "encode")
+        self.assertEqual(len(problems(stack)), 1)
+        self.assertIn("movies watches /volume2/movies/.hopperyard/chain/pass/encode, which nothing fills", problems(stack)[0])
+
+
+class ConnectTests(unittest.TestCase):
+
+    def test_in_series(self):
+        stack = movies_stack()
+        edits.connect(stack, "filter", "movies")
+        filter, movies = stack.hopper("filter"), stack.hopper("movies")
+        self.assertEqual((filter.output, movies.input), (f"{PASS}/filter", f"{PASS}/filter"))
+        self.assertEqual(movies.unprocessed, f"{MOVIES}/_unprocessed")    # outside .hopperyard
+        self.assertEqual(movies.workspace, f"{MOVIES}/.hopper/movies")    # in hopper's own .hopper
+        self.assertEqual(problems(stack), [])
+        self.assertIsNone(compose_problem(write_stack(stack), STACKS / "nas"))
+
+    def test_inserting_a_hopper_in_front_of_another(self):
+        text = stack_text("nas/media.yaml")
+        stack = read_stack(text)
+        edits.add_hopper(stack, "filter", MOVIES, process="move *.mkv *.mp4")
+        edits.insert_before(stack, "filter", "movies")
+        filter, movies = stack.hopper("filter"), stack.hopper("movies")
+        chain = f"{MOVIES}/.hopperyard/media/pass/filter"
+        self.assertEqual((filter.input, filter.output), (f"{MOVIES}/_download", chain))
+        self.assertEqual((movies.input, movies.unprocessed), (chain, f"{MOVIES}/_unsorted"))
+        self.assertEqual(movies.workspace, f"{MOVIES}/.hopper/movies")
+        self.assertEqual(filter.unprocessed, f"{MOVIES}/_unsorted")
+        self.assertEqual(problems(stack), [])
+        removed, added = changed_lines(text, write_stack(stack))
+        self.assertEqual(removed, ["      HOPPER_INPUT: /volume2/movies/_download",
+                                   "      HOPPER_UNPROCESSED: _unsorted"])
+        self.assertIn("      HOPPER_INPUT: /volume2/movies/.hopperyard/media/pass/filter", added)
+        self.assertIn("      HOPPER_WORKSPACE: /volume2/movies/.hopper/movies", added)
+
+    def test_fan_out(self):
+        stack = movies_stack()
+        edits.add_hopper(stack, "shorts", MOVIES, output=f"{MOVIES}/shorts")
+        edits.connect(stack, "filter", "movies", branch="long")
+        edits.connect(stack, "filter", "shorts", branch="short")
+        self.assertEqual(stack.hopper("filter").output, f"{PASS}/filter")
+        self.assertEqual(stack.hopper("movies").input, f"{PASS}/filter/long")
+        self.assertEqual(stack.hopper("shorts").input, f"{PASS}/filter/short")
+        self.assertTrue(stack.folders()[stack.hopper("filter").output_folder].fans_out)
+        self.assertEqual(problems(stack), [])
+
+    def test_fan_out_from_a_hopper_already_feeding_one(self):
+        stack = movies_stack()
+        edits.add_hopper(stack, "shorts", MOVIES)
+        edits.connect(stack, "filter", "movies")
+        with self.assertRaises(EditError):              # movies watches all of filter's output
+            edits.connect(stack, "filter", "shorts", branch="short")
+        with self.assertRaises(EditError):              # and a second series connection would take it away
+            edits.connect(stack, "filter", "shorts")
+        edits.connect(stack, "filter", "movies", branch="long")     # movies to a branch first
+        edits.connect(stack, "filter", "shorts", branch="short")
+        self.assertEqual(problems(stack), [])
+
+    def test_fan_in_through_a_chain_folder(self):
+        stack = movies_stack()
+        edits.add_hopper(stack, "encode", MOVIES, input=f"{MOVIES}/_encode")
+        edits.connect(stack, "filter", "movies")
+        edits.connect(stack, "encode", "movies")
+        into = f"{MOVIES}/.hopperyard/films/into/movies"
+        self.assertEqual([stack.hopper(n).output for n in ("filter", "encode")], [into, into])
+        self.assertEqual(stack.hopper("movies").input, into)
+        self.assertEqual(problems(stack), [])
+
+    def test_fan_in_into_a_real_folder(self):
+        stack = read_stack(stack_text("nas/media.yaml"))
+        edits.add_hopper(stack, "camera", MOVIES, input=f"{MOVIES}/_camera")
+        edits.connect(stack, "camera", "movies")
+        self.assertEqual(stack.hopper("camera").output, f"{MOVIES}/_download")
+        self.assertEqual(stack.hopper("movies").input, f"{MOVIES}/_download")    # unchanged
+        self.assertEqual(problems(stack), [])
+
+    def test_changing_an_output_breaks_the_pipe_and_connecting_mends_it(self):
+        stack = read_stack(stack_text("made/chain.yaml"))
+        stack.hopper("filter").output = "sorted"
+        self.assertEqual(len(problems(stack)), 1)
+        self.assertIn("encode watches", problems(stack)[0])
+        edits.connect(stack, "filter", "encode")
+        self.assertEqual(problems(stack), [])
+
+    def test_a_hopper_already_feeding_one_isnt_taken_away_by_fan_in(self):
+        stack = read_stack(stack_text("made/chain.yaml"))       # filter -> encode -> movies
+        edits.add_hopper(stack, "camera", MOVIES, input=f"{MOVIES}/_camera")
+        before = [h.settings() for h in stack.hoppers]
+        with self.assertRaises(EditError):              # filter already feeds encode
+            edits.connect(stack, "filter", "camera")
+        self.assertEqual([h.settings() for h in stack.hoppers], before)
+
+    def test_what_connect_refuses(self):
+        unnamed = read_stack(stack_text("nas/movies.yaml") + stack_text("nas/tv.yaml").replace("services:\n", ""))
+        with self.assertRaises(EditError):              # no name: no namespace for its chain folders
+            edits.connect(unnamed, "movies", "tv")
+        stack = read_stack(stack_text("nas/media.yaml"))
+        with self.assertRaises(EditError):
+            edits.connect(stack, "movies", "movies")
+        with self.assertRaises(EditError):              # tv doesn't mount the movies share
+            edits.connect(stack, "movies", "tv")
+        fanout = read_stack(stack_text("made/fanout.yaml"))
+        edits.add_hopper(fanout, "more", "/volume2/books", input="/volume2/books/_more")
+        with self.assertRaises(EditError):              # a branch takes no second feeder
+            edits.connect(fanout, "more", "ebooks")
+        with self.assertRaises(EditError):
+            edits.connect(fanout, "split", "more", branch="a/b")
+
+
+if __name__ == "__main__":
+    unittest.main()
