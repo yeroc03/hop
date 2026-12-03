@@ -95,6 +95,23 @@ def remove_hopper(stack: Stack, name: str) -> None:
     stack.hoppers.remove(stack.hopper(name))
 
 
+# The settings a hopper's form can change. Not its name: its service, its data
+# folder and its job history are named after it.
+CHANGEABLE = ("input", "output", "unprocessed", "workspace", "process", "process_repo", "postprocess")
+
+
+def change_hopper(stack: Stack, name: str, changes: dict[str, str | None]) -> None:
+    """Change a hopper's own settings, as its form does. A blank value unsets
+    a setting: hopper's default. Nothing else changes: a new output breaks the
+    pipe to the hopper after it, and checks.broken_pipes says so."""
+    hopper = stack.hopper(name)
+    for key in changes:
+        if key not in CHANGEABLE:
+            raise EditError(f"{name}'s {key} can't be changed here")
+    for key, value in changes.items():
+        setattr(hopper, key, (value or "").strip() or None)
+
+
 # -- connecting hoppers ------------------------------------------------------------------
 
 def connect(stack: Stack, upstream: str, downstream: str, branch: str | None = None) -> None:
@@ -135,6 +152,19 @@ def connect(stack: Stack, upstream: str, downstream: str, branch: str | None = N
         else:
             feeder.output = taker.input
     _keep_out_of_the_yard(taker, feeder, share)
+
+
+def fan_out(stack: Stack, upstream: str, downstream: str) -> None:
+    """Make upstream feed downstream as well as every hopper it feeds now: each
+    gets a branch of its output named after it (pass/<upstream>/<taker>), and
+    upstream's module decides what goes in each."""
+    feeder = stack.hopper(upstream)
+    output = feeder.output_folder
+    whole = stack.folders().get(output) if output else None
+    for taker in list(whole.watched_by) if whole else []:
+        if taker != downstream:
+            connect(stack, upstream, taker, branch=taker)
+    connect(stack, upstream, downstream, branch=downstream)
 
 
 def insert_before(stack: Stack, new: str, existing: str) -> None:

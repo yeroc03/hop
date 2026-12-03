@@ -154,6 +154,48 @@ class ConnectTests(unittest.TestCase):
         edits.connect(stack, "filter", "shorts", branch="short")
         self.assertEqual(problems(stack), [])
 
+    def test_fan_out_in_one_step(self):
+        # What dragging a second line from a hopper's output does: everyone it
+        # feeds, the new one too, gets a branch named after them.
+        stack = movies_stack()
+        edits.add_hopper(stack, "shorts", MOVIES)
+        edits.connect(stack, "filter", "movies")
+        edits.fan_out(stack, "filter", "shorts")
+        self.assertEqual(stack.hopper("movies").input, f"{PASS}/filter/movies")
+        self.assertEqual(stack.hopper("shorts").input, f"{PASS}/filter/shorts")
+        edits.add_hopper(stack, "trailers", MOVIES)
+        edits.fan_out(stack, "filter", "trailers")                    # a third branch
+        self.assertEqual(stack.hopper("trailers").input, f"{PASS}/filter/trailers")
+        self.assertEqual(stack.hopper("movies").input, f"{PASS}/filter/movies")
+        self.assertEqual(problems(stack), [])
+
+    def test_fan_out_from_a_hopper_feeding_none(self):
+        stack = movies_stack()
+        edits.fan_out(stack, "filter", "movies")
+        self.assertEqual(stack.hopper("movies").input, f"{PASS}/filter/movies")
+
+    def test_change_a_hoppers_own_settings(self):
+        stack = movies_stack()
+        edits.change_hopper(stack, "movies", {"output": f"{MOVIES}/library", "process": "  . TheMovieDB  ",
+                                              "postprocess": ""})
+        movies = stack.hopper("movies")
+        self.assertEqual((movies.output, movies.process, movies.postprocess),
+                         (f"{MOVIES}/library", ". TheMovieDB", None))
+        edits.change_hopper(stack, "movies", {"output": " "})        # blank: hopper's default
+        self.assertIsNone(movies.output)
+        with self.assertRaises(EditError):
+            edits.change_hopper(stack, "movies", {"name": "films"})   # not here: its data is under it
+        with self.assertRaises(KeyError):
+            edits.change_hopper(stack, "nobody", {"output": "x"})
+
+    def test_a_changed_output_breaks_the_pipe_and_says_so(self):
+        stack = movies_stack()
+        edits.connect(stack, "filter", "movies")
+        edits.change_hopper(stack, "filter", {"output": f"{MOVIES}/elsewhere"})
+        self.assertEqual(stack.hopper("movies").input, f"{PASS}/filter")    # untouched
+        self.assertTrue(any("broken" in message or "nothing fills" in message for message in problems(stack)),
+                        problems(stack))
+
     def test_fan_in_through_a_chain_folder(self):
         stack = movies_stack()
         edits.add_hopper(stack, "encode", MOVIES, input=f"{MOVIES}/_encode")
