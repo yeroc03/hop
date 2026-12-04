@@ -10,6 +10,7 @@ from helpers import STACKS, changed_lines, compose_problem, stack_text
 from hopper_yard import edits
 from hopper_yard.checks import check_stack
 from hopper_yard.edits import EditError
+from hopper_yard.model import Mount
 from hopper_yard.translate import read_stack, write_stack
 
 MOVIES = "/volume2/movies"
@@ -127,9 +128,14 @@ class ConnectTests(unittest.TestCase):
         self.assertEqual(problems(stack), [])
         removed, added = changed_lines(text, write_stack(stack))
         self.assertEqual(removed, ["      HOPPER_INPUT: /volume2/movies/_download",
-                                   "      HOPPER_UNPROCESSED: _unsorted"])
+                                   "      HOPPER_UNPROCESSED: _unsorted",
+                                   "      HOPPER_POSTPROCESS: >-",
+                                   "        jellyfin"])
         self.assertIn("      HOPPER_INPUT: /volume2/movies/.hopperyard/media/pass/filter", added)
         self.assertIn("      HOPPER_WORKSPACE: /volume2/movies/.hopper/movies", added)
+        # movies now takes from the yard: it deletes what it takes, its steps one a line
+        self.assertEqual(movies.postprocess, "cleanup;\ngotify;\njellyfin;\ndelete")
+        self.assertIn("      HOPPER_POSTPROCESS: |-", added)
 
     def test_fan_out(self):
         stack = movies_stack()
@@ -197,7 +203,8 @@ class ConnectTests(unittest.TestCase):
         edits.add_hopper(stack, "shorts", MOVIES, output=f"{MOVIES}/shorts")
         edits.connect(stack, "split", "movies")
         said = edits.fan_out(stack, "split", "shorts")
-        self.assertEqual(said, "give split move rules into movies, shorts")
+        self.assertEqual(said, "shorts deletes what it takes from split/shorts; "
+                               "give split move rules into movies, shorts")
         self.assertEqual(stack.hopper("split").process, 'move\n"" movies/{name}\n"" shorts/{name}')
         text = write_stack(stack)
         self.assertIn('      HOPPER_PROCESS: |-\n        move\n        "" movies/{name}\n'
@@ -218,7 +225,8 @@ class ConnectTests(unittest.TestCase):
         edits.change_hopper(stack, "filter", {"process": ". --sort", "process_repo": "http://gitea/hopper/sorter.git"})
         edits.add_hopper(stack, "shorts", MOVIES)
         edits.connect(stack, "filter", "movies")
-        self.assertIsNone(edits.fan_out(stack, "filter", "shorts"))
+        self.assertEqual(edits.fan_out(stack, "filter", "shorts"),
+                         "shorts deletes what it takes from filter/shorts")       # no move rules
         self.assertEqual(stack.hopper("filter").process, ". --sort")
 
     def test_fan_out_keeps_a_catch_all_last_and_rules_already_there(self):
@@ -306,6 +314,45 @@ class ConnectTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DeleteFromTheYardTests(unittest.TestCase):
+    """A hopper fed from a chain folder deletes what it takes there (decided
+    2026-12-04): intermediate products, made again by running the pipeline."""
+
+    def test_connected_in_series_it_deletes(self):
+        stack = movies_stack()
+        self.assertEqual(edits.connect(stack, "filter", "movies"), "movies deletes what it takes from pass/filter")
+        self.assertEqual(stack.hopper("movies").postprocess, "delete")
+        self.assertIsNone(stack.hopper("filter").postprocess)              # its input is _download: kept
+        self.assertIsNone(edits.connect(stack, "filter", "movies"))         # already: nothing more
+
+    def test_its_steps_are_kept_and_delete_comes_last(self):
+        for written, mounts, after in ((None, False, "delete"), (None, True, "*; delete"),
+                                       ("none", False, "delete"), ("notify", False, "notify; delete"),
+                                       ("cleanup *.nfo; notify", False, "cleanup *.nfo;\nnotify;\ndelete"),
+                                       ("notify; delete *.mkv", False, "notify; delete *.mkv")):
+            with self.subTest(written=written, mounts=mounts):
+                stack = movies_stack()
+                movies = stack.hopper("movies")
+                movies.postprocess = written
+                if mounts:
+                    movies.mounts.append(Mount("/volume1/docker/hopper/postprocess", "/postprocess"))
+                edits.connect(stack, "filter", "movies")
+                self.assertEqual(movies.postprocess, after)
+
+    def test_taken_off_by_hand_it_stays_off_until_connected_again(self):
+        stack = movies_stack()
+        edits.connect(stack, "filter", "movies")
+        edits.change_hopper(stack, "movies", {"postprocess": "notify"})    # you want the copies
+        self.assertEqual(problems(stack), [])                              # not a problem: your choice
+        self.assertEqual(stack.hopper("movies").postprocess, "notify")
+
+    def test_fed_through_a_real_folder_it_doesn_t(self):
+        stack = read_stack(stack_text("nas/media.yaml"))
+        edits.add_hopper(stack, "subs", MOVIES)
+        edits.connect(stack, "subs", "movies")                             # into movies' _download
+        self.assertNotIn("delete", stack.hopper("movies").postprocess)
 
 
 class JoinFoldersTests(unittest.TestCase):

@@ -63,6 +63,8 @@ CONTAINER_VARIABLES = (
     ("YARD_URL", "hopper-yard's address: the stack's web UI links back here", False, False),
 )
 NOTIFY_STEP = "notify"
+DELETE_STEP = "delete"          # removes the job's originals from the input folder, once placed
+ALL_STEPS = "*"                 # every script in /postprocess
 
 # hopper's move (also copy and rename): its rules, the files then where they go.
 MOVE_WORDS = ("move", "mv", "copy", "cp", "rename")
@@ -228,3 +230,21 @@ def quote(token: str) -> str:
     if any(character in token for character in " \t\n'\"\\;#"):
         return shlex.quote(token)
     return token
+
+
+def with_step(postprocess: str | None, step: str, mounts_postprocess: bool) -> str:
+    """HOPPER_POSTPROCESS with one more step at the end, as hopper reads it.
+    Unset means every script in /postprocess, so that's kept as * when the
+    hopper mounts /postprocess; none (no steps) is replaced."""
+    text = (postprocess or "").strip()
+    if not text:
+        return f"{ALL_STEPS}; {step}" if mounts_postprocess else step
+    try:
+        steps = split_steps(text)
+    except ValueError:
+        steps = None
+    if steps and len(steps) == 1 and steps[0] in (["none"], ["null"]):
+        return step
+    if steps and len(steps) > 1:            # several: one a line, as the owner writes them
+        return "\n".join([" ".join(quote(word) for word in words) + ";" for words in steps] + [step])
+    return f"{text.rstrip(';').rstrip()}; {step}"

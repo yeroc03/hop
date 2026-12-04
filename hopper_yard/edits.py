@@ -114,7 +114,7 @@ def change_hopper(stack: Stack, name: str, changes: dict[str, str | None]) -> No
 
 # -- connecting hoppers ------------------------------------------------------------------
 
-def connect(stack: Stack, upstream: str, downstream: str, branch: str | None = None) -> None:
+def connect(stack: Stack, upstream: str, downstream: str, branch: str | None = None) -> str | None:
     """Make one hopper feed another: an edge drawn from upstream to downstream.
 
     - With a branch: fan-out. Downstream watches one branch of upstream's
@@ -126,6 +126,9 @@ def connect(stack: Stack, upstream: str, downstream: str, branch: str | None = N
       series. Upstream's output becomes downstream's input (pass/<upstream>).
     - Downstream watching a real folder (_download): upstream places its files
       there too, beside whatever else fills it (fan-in into that folder).
+
+    A hopper fed from a chain folder deletes what it takes there (deletes);
+    returns that in words when it's given the step, else None.
     """
     if stack.name is None:
         raise EditError("name the stack first: its chain folders are under its name")
@@ -152,6 +155,7 @@ def connect(stack: Stack, upstream: str, downstream: str, branch: str | None = N
         else:
             feeder.output = taker.input
     _keep_out_of_the_yard(taker, feeder, share)
+    return deletes(taker)
 
 
 def fan_out(stack: Stack, upstream: str, downstream: str) -> str | None:
@@ -166,11 +170,34 @@ def fan_out(stack: Stack, upstream: str, downstream: str) -> str | None:
     feeder = stack.hopper(upstream)
     output = feeder.output_folder
     whole = stack.folders().get(output) if output else None
+    said = []
     for taker in list(whole.watched_by) if whole else []:
         if taker != downstream:
-            connect(stack, upstream, taker, branch=taker)
-    connect(stack, upstream, downstream, branch=downstream)
-    return branch_rules(stack, feeder)
+            said.append(connect(stack, upstream, taker, branch=taker))
+    said.append(connect(stack, upstream, downstream, branch=downstream))
+    said.append(branch_rules(stack, feeder))
+    return "; ".join(note for note in said if note) or None
+
+
+def deletes(taker: Hopper) -> str | None:
+    """A hopper fed from a chain folder deletes the originals it takes there
+    (decided by the owner, 2026-12-04). What's in a chain folder is an
+    intermediate product: wanted rarely, and made again by running the
+    pipeline again, as long as the first hopper keeps its own input. Without
+    delete a chain folder keeps a copy of everything that passed through, since
+    hopper's move never deletes its input. To keep them, take the step off.
+    Returns what was done, in words, or None (not fed from the yard, or it
+    deletes already)."""
+    if taker.input_folder is None or YARD_FOLDER not in taker.input_folder.parts:
+        return None
+    steps = taker.steps
+    if steps == []:
+        return None                         # hopper couldn't read them: left as written
+    if steps and any(step[:1] == [blueprint.DELETE_STEP] for step in steps):
+        return None
+    mounted = any(mount.target == blueprint.POSTPROCESS_DIR for mount in taker.mounts)
+    taker.postprocess = blueprint.with_step(taker.postprocess, blueprint.DELETE_STEP, mounted)
+    return f"{taker.name} deletes what it takes from {taker.input_folder.parent.name}/{taker.input_folder.name}"
 
 
 def branches(stack: Stack, feeder: Hopper) -> list[str]:
@@ -259,7 +286,7 @@ def join_folders(stack: Stack, source: str, sink: str, name: str,
                       process=process, setup=setup)
 
 
-def insert_before(stack: Stack, new: str, existing: str) -> None:
+def insert_before(stack: Stack, new: str, existing: str) -> str | None:
     """Put a hopper in front of another: the new one takes over the existing
     one's input, and feeds it (filter in front of movies, say)."""
     newcomer, taker = stack.hopper(new), stack.hopper(existing)
@@ -269,7 +296,7 @@ def insert_before(stack: Stack, new: str, existing: str) -> None:
     newcomer.input, taker.input = taker.input, None
     if newcomer.unprocessed is None and set_aside_before is not None:
         newcomer.unprocessed = str(set_aside_before)
-    connect(stack, new, existing)
+    return connect(stack, new, existing)
 
 
 def _in_series(stack: Stack, feeder: Hopper, taker: Hopper, share: Share) -> None:
