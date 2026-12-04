@@ -60,6 +60,7 @@ CONTAINER_VARIABLES = (
     ("TZ", "the time zone for times in logs and job names (America/New_York)", False, False),
     ("APPRISE_URLS", "where hopper's messages go, as Apprise URLs (gotify://HOST/TOKEN); "
                      "the notify step needs it", False, True),
+    ("YARD_URL", "hopper-yard's address: the stack's web UI links back here", False, False),
 )
 NOTIFY_STEP = "notify"
 
