@@ -114,7 +114,7 @@ def change_hopper(stack: Stack, name: str, changes: dict[str, str | None]) -> No
 
 # -- connecting hoppers ------------------------------------------------------------------
 
-def connect(stack: Stack, upstream: str, downstream: str, branch: str | None = None) -> None:
+def connect(stack: Stack, upstream: str, downstream: str, branch: str | None = None) -> str | None:
     """Make one hopper feed another: an edge drawn from upstream to downstream.
 
     - With a branch: fan-out. Downstream watches one branch of upstream's
@@ -126,6 +126,9 @@ def connect(stack: Stack, upstream: str, downstream: str, branch: str | None = N
       series. Upstream's output becomes downstream's input (pass/<upstream>).
     - Downstream watching a real folder (_download): upstream places its files
       there too, beside whatever else fills it (fan-in into that folder).
+
+    A hopper fed from a chain folder deletes what it takes there (deletes);
+    returns that in words when it's given the step, else None.
     """
     if stack.name is None:
         raise EditError("name the stack first: its chain folders are under its name")
@@ -152,22 +155,138 @@ def connect(stack: Stack, upstream: str, downstream: str, branch: str | None = N
         else:
             feeder.output = taker.input
     _keep_out_of_the_yard(taker, feeder, share)
+    return deletes(taker)
 
 
-def fan_out(stack: Stack, upstream: str, downstream: str) -> None:
+def fan_out(stack: Stack, upstream: str, downstream: str) -> str | None:
     """Make upstream feed downstream as well as every hopper it feeds now: each
     gets a branch of its output named after it (pass/<upstream>/<taker>), and
-    upstream's module decides what goes in each."""
+    upstream's module decides what goes in each.
+
+    When upstream has no module of its own (none chosen yet, or hopper's own
+    move or none), it's given move rules into its branches, leaving only the
+    globs to type (branch_rules). A module is left alone: it may name files
+    its own way. Returns what was written, in words, or None."""
     feeder = stack.hopper(upstream)
     output = feeder.output_folder
     whole = stack.folders().get(output) if output else None
+    said = []
     for taker in list(whole.watched_by) if whole else []:
         if taker != downstream:
-            connect(stack, upstream, taker, branch=taker)
-    connect(stack, upstream, downstream, branch=downstream)
+            said.append(connect(stack, upstream, taker, branch=taker))
+    said.append(connect(stack, upstream, downstream, branch=downstream))
+    said.append(branch_rules(stack, feeder))
+    return "; ".join(note for note in said if note) or None
 
 
-def insert_before(stack: Stack, new: str, existing: str) -> None:
+def deletes(taker: Hopper) -> str | None:
+    """A hopper fed from a chain folder deletes the originals it takes there
+    (decided by the owner, 2026-12-04). What's in a chain folder is an
+    intermediate product: wanted rarely, and made again by running the
+    pipeline again, as long as the first hopper keeps its own input. Without
+    delete a chain folder keeps a copy of everything that passed through, since
+    hopper's move never deletes its input. To keep them, take the step off.
+    Returns what was done, in words, or None (not fed from the yard, or it
+    deletes already)."""
+    if taker.input_folder is None or YARD_FOLDER not in taker.input_folder.parts:
+        return None
+    steps = taker.steps
+    if steps == []:
+        return None                         # hopper couldn't read them: left as written
+    if steps and any(step[:1] == [blueprint.DELETE_STEP] for step in steps):
+        return None
+    mounted = any(mount.target == blueprint.POSTPROCESS_DIR for mount in taker.mounts)
+    taker.postprocess = blueprint.with_step(taker.postprocess, blueprint.DELETE_STEP, mounted)
+    return f"{taker.name} deletes what it takes from {taker.input_folder.parent.name}/{taker.input_folder.name}"
+
+
+def branches(stack: Stack, feeder: Hopper) -> list[str]:
+    """The branches of a hopper's output that hoppers watch (pass/<feeder>/<branch>),
+    in the order of the hoppers watching them."""
+    output = feeder.output_folder
+    if output is None:
+        return []
+    found = []
+    for hopper in stack.hoppers:
+        folder = hopper.input_folder
+        if folder is not None and folder.parent == output and folder.name not in found:
+            found.append(folder.name)
+    return found
+
+
+def branch_rules(stack: Stack, feeder: Hopper) -> str | None:
+    """Give a splitter move rules into its branches, one a line, each with a
+    glob that matches nothing ("") until you type the real ones:
+
+        move
+        "" ebooks/{name}
+        "" comics/{name}
+
+    Only for a splitter with no module of its own: none chosen yet, or hopper's
+    none (which places nothing, so can't fill a branch), get these rules;
+    hopper's move, copy or rename keeps its rules and gains one for each branch
+    no rule goes to yet. A module (from git or mounted) is left as it is: you
+    may have a plan for it (it may name files itself). Returns what was
+    written, in words, or None."""
+    names = branches(stack, feeder)
+    if not names:
+        return None
+    kind, words = feeder.runs, feeder.words
+    first = words[0] if words else ""
+    if kind == "unchosen" or (kind == "built-in" and first in blueprint.NONE_WORDS):
+        word, rules = "move", []
+    elif kind == "built-in" and first in blueprint.MOVE_WORDS:
+        word, rules = first, blueprint.move_rules(words[1:])
+    else:
+        return None
+    covered = {rule.destination.split("/", 1)[0] for rule in rules if rule.destination}
+    missing = [blueprint.Rule([""], f"{name}/{{name}}") for name in names if name not in covered]
+    if not missing:
+        return None
+    # A rule with no globs takes every file left, so it stays last; so do globs
+    # with no destination after them.
+    last = [rule for rule in rules[-1:] if not rule.globs or rule.destination is None]
+    keep = rules[:len(rules) - len(last)]
+    feeder.process = blueprint.write_move(word, keep + missing + last)
+    branch_names = ", ".join(rule.destination.split("/", 1)[0] for rule in missing)
+    return f"give {feeder.name} move rules into {branch_names}"
+
+
+def join_folders(stack: Stack, source: str, sink: str, name: str,
+                 setup: Setup = DEFAULT_SETUP) -> Hopper:
+    """A line drawn from one folder to another: a new hopper that moves files
+    from the first into the second, with a move rule whose globs are yours to
+    type ("" matches nothing until then):
+
+        move
+        "" {parent}/{name}
+
+    Both folders must be in one of the stack's shares, the same one (files move
+    by rename), outside the hidden folders; the first may not be watched by a
+    hopper already."""
+    first, second = PurePosixPath(source), PurePosixPath(sink)
+    if first == second:
+        raise EditError("a folder can't feed itself")
+    share = next((s for s in stack.shares() if s.holds(first) and s.path != first), None)
+    if share is None:
+        raise EditError(f"{source} isn't inside one of the stack's shares")
+    if not (share.holds(second) and share.path != second):
+        raise EditError(f"{sink} isn't in {share.path}, the share {source} is in: "
+                        "files move by rename, which can't cross shares")
+    for path in (first, second):
+        if YARD_FOLDER in path.parts or blueprint.WORKSPACE_FOLDER in path.parts:
+            raise EditError(f"{path} is a folder hopper or hopper-yard keeps for itself: "
+                            "draw from a hopper instead")
+    watched = stack.folders().get(first)
+    if watched is not None and watched.watched_by:
+        raise EditError(f"{watched.watched_by[0]} already watches {source}: only one hopper may "
+                        "watch a folder (a splitter can fan it out)")
+    process = blueprint.write_move("move", [blueprint.Rule([""], blueprint.DEFAULT_TEMPLATE)])
+    return add_hopper(stack, name, str(share.path), input=source, output=sink,
+                      process=process, setup=setup)
+
+
+def insert_before(stack: Stack, new: str, existing: str) -> str | None:
     """Put a hopper in front of another: the new one takes over the existing
     one's input, and feeds it (filter in front of movies, say)."""
     newcomer, taker = stack.hopper(new), stack.hopper(existing)
@@ -177,7 +296,7 @@ def insert_before(stack: Stack, new: str, existing: str) -> None:
     newcomer.input, taker.input = taker.input, None
     if newcomer.unprocessed is None and set_aside_before is not None:
         newcomer.unprocessed = str(set_aside_before)
-    connect(stack, new, existing)
+    return connect(stack, new, existing)
 
 
 def _in_series(stack: Stack, feeder: Hopper, taker: Hopper, share: Share) -> None:

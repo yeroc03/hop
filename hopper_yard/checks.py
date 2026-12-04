@@ -185,5 +185,51 @@ def namespaces(stack: Stack) -> list[Problem]:
     return problems
 
 
+def move_rules(stack: Stack) -> list[Problem]:
+    """hopper's move (copy, rename) does what the board shows: a rule with no
+    globs yet ("" matches nothing: written for you to fill in) places nothing,
+    and a splitter's rules put every file into a branch a hopper watches, never
+    loose in its output, where no hopper would take it. A module's own naming
+    can't be read from here, so only move is looked at."""
+    problems = []
+    folders = stack.folders()
+    for hopper in stack.hoppers:
+        words = hopper.words
+        if not words or words[0] not in blueprint.MOVE_WORDS:
+            continue
+        rules = blueprint.move_rules(words[1:])
+        for rule in rules:
+            if rule.destination and rule.globs and not any(rule.globs):
+                problems.append(Problem(f"{hopper.label}'s rule into {rule.destination} has no "
+                                        "globs yet, so it moves nothing: type them in its form",
+                                        [hopper.label]))
+        output = folders.get(hopper.output_folder) if hopper.output_folder else None
+        if output is None or not output.fans_out:
+            continue
+        watched = set()
+        for folder in folders.values():
+            if folder.watched_by and folder.path.parent == output.path:
+                watched.add(folder.path.name)
+        if not rules:
+            problems.append(Problem(f"{hopper.label} moves every file into {output.path.name} as it "
+                                    "arrived, outside its branches, where no hopper takes it: give "
+                                    "it a rule into each branch", [hopper.label]))
+            continue
+        for rule in rules:
+            where = rule.destination.split("/", 1)[0] if rule.destination else None
+            if where is not None and blueprint.is_template(where):
+                continue                    # the branch comes from a field: can't tell
+            if where not in watched:
+                placed = rule.destination or "where they arrived"
+                problems.append(Problem(f"{hopper.label} moves {' '.join(rule.globs) or 'every file left'} "
+                                        f"to {placed}, outside its branches ({', '.join(sorted(watched))}), "
+                                        "where no hopper takes them", [hopper.label]))
+        for branch in sorted(watched):
+            if not any((rule.destination or "").split("/", 1)[0] == branch for rule in rules):
+                problems.append(Problem(f"{hopper.label} has no move rule into its branch {branch}, "
+                                        "so nothing reaches it", [hopper.label]))
+    return problems
+
+
 CHECKS = (stack_name, hopper_names, inputs, one_watcher, nested_watchers, circles, one_share,
-          broken_pipes, namespaces)
+          broken_pipes, namespaces, move_rules)
