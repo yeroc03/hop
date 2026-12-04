@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import re
 import shlex
+from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import Mapping
 
@@ -50,6 +51,11 @@ YOUR_MODULE_WORDS = (".", "process")                    # also process.<ext>
 BUILT_IN_WORDS = ("move", "mv", "copy", "cp", "rename", "none", "null")
 
 NAME_RULE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
+
+# hopper's move (also copy and rename): its rules, the files then where they go.
+MOVE_WORDS = ("move", "mv", "copy", "cp", "rename")
+NONE_WORDS = ("none", "null")
+DEFAULT_TEMPLATE = "{parent}/{name}"        # where move puts a file no destination names
 
 
 def fill_in_defaults(settings: Mapping[str, str | None]) -> dict[str, str]:
@@ -160,3 +166,53 @@ def name_problem(name: str | None) -> str | None:
     if name in ("job", "dry") or name.endswith("-dry"):
         return f"{name!r} would make its job names ambiguous (job, dry and names ending in -dry)"
     return None
+
+
+# -- move's rules ---------------------------------------------------------------------
+
+@dataclass
+class Rule:
+    """One of move's rules: globs, then the destination they go to. No
+    destination: placed as they arrived ({parent}/{name}). No globs: every file
+    left, so only the last rule may have none."""
+    globs: list[str]
+    destination: str | None
+
+
+def is_template(token: str) -> bool:
+    """A token with a {field} in it is a destination; any other is a glob (move.py)."""
+    return "{" in token or "}" in token
+
+
+def move_rules(arguments: list[str]) -> list[Rule]:
+    """move's arguments as its rules: globs collect until a destination closes a
+    rule; globs left over at the end are a rule with no destination."""
+    rules: list[Rule] = []
+    globs: list[str] = []
+    for token in arguments:
+        if is_template(token):
+            rules.append(Rule(globs, token))
+            globs = []
+        else:
+            globs.append(token)
+    if globs:
+        rules.append(Rule(globs, None))
+    return rules
+
+
+def write_move(word: str, rules: list[Rule]) -> str:
+    """HOPPER_PROCESS for move with these rules: the word, then a rule a line
+    (hopper reads new lines as spaces), quoted only where hopper's split would
+    need it; a glob that matches nothing is written ""."""
+    lines = [word] + [" ".join([quote(glob) for glob in rule.globs]
+                               + ([quote(rule.destination)] if rule.destination else []))
+                      for rule in rules]
+    return "\n".join(line for line in lines if line)
+
+
+def quote(token: str) -> str:
+    if token == "":
+        return '""'
+    if any(character in token for character in " \t\n'\"\\;#"):
+        return shlex.quote(token)
+    return token

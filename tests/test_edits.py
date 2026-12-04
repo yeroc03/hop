@@ -140,6 +140,13 @@ class ConnectTests(unittest.TestCase):
         self.assertEqual(stack.hopper("movies").input, f"{PASS}/filter/long")
         self.assertEqual(stack.hopper("shorts").input, f"{PASS}/filter/short")
         self.assertTrue(stack.folders()[stack.hopper("filter").output_folder].fans_out)
+        # filter's move *.mkv places files where they arrived, outside the branches
+        self.assertEqual(problems(stack), [
+            "filter moves *.mkv to where they arrived, outside its branches (long, short), "
+            "where no hopper takes them",
+            "filter has no move rule into its branch long, so nothing reaches it",
+            "filter has no move rule into its branch short, so nothing reaches it"])
+        edits.change_hopper(stack, "filter", {"process": "move *.mkv long/{name} *.mp4 short/{name}"})
         self.assertEqual(problems(stack), [])
 
     def test_fan_out_from_a_hopper_already_feeding_one(self):
@@ -152,6 +159,7 @@ class ConnectTests(unittest.TestCase):
             edits.connect(stack, "filter", "shorts")
         edits.connect(stack, "filter", "movies", branch="long")     # movies to a branch first
         edits.connect(stack, "filter", "shorts", branch="short")
+        edits.change_hopper(stack, "filter", {"process": "move *.mkv long/{name} *.mp4 short/{name}"})
         self.assertEqual(problems(stack), [])
 
     def test_fan_out_in_one_step(self):
@@ -167,12 +175,61 @@ class ConnectTests(unittest.TestCase):
         edits.fan_out(stack, "filter", "trailers")                    # a third branch
         self.assertEqual(stack.hopper("trailers").input, f"{PASS}/filter/trailers")
         self.assertEqual(stack.hopper("movies").input, f"{PASS}/filter/movies")
+        # filter's own move kept its *.mkv (as they arrived: last) and gained a
+        # rule into each branch, globs left to type
+        self.assertEqual(stack.hopper("filter").process,
+                         'move\n"" movies/{name}\n"" shorts/{name}\n"" trailers/{name}\n*.mkv')
+        self.assertIn("filter's rule into trailers/{name} has no globs yet, so it moves nothing: "
+                      "type them in its form", problems(stack))
+        edits.change_hopper(stack, "filter", {"process": "move *.mkv movies/{name} *.mp4 shorts/{name} "
+                                                         "*trailer* trailers/{name}"})
         self.assertEqual(problems(stack), [])
 
     def test_fan_out_from_a_hopper_feeding_none(self):
         stack = movies_stack()
         edits.fan_out(stack, "filter", "movies")
         self.assertEqual(stack.hopper("movies").input, f"{PASS}/filter/movies")
+
+    def test_fan_out_gives_a_splitter_with_no_module_move_rules_into_its_branches(self):
+        stack = edits.new_stack("films", "films.yaml")
+        edits.add_hopper(stack, "split", MOVIES, input=f"{MOVIES}/_download")
+        edits.add_hopper(stack, "movies", MOVIES, output=f"{MOVIES}/sorted")
+        edits.add_hopper(stack, "shorts", MOVIES, output=f"{MOVIES}/shorts")
+        edits.connect(stack, "split", "movies")
+        said = edits.fan_out(stack, "split", "shorts")
+        self.assertEqual(said, "give split move rules into movies, shorts")
+        self.assertEqual(stack.hopper("split").process, 'move\n"" movies/{name}\n"" shorts/{name}')
+        text = write_stack(stack)
+        self.assertIn('      HOPPER_PROCESS: |-\n        move\n        "" movies/{name}\n'
+                      '        "" shorts/{name}\n', text)
+        self.assertEqual(read_stack(text).hopper("split").words,
+                         ["move", "", "movies/{name}", "", "shorts/{name}"])
+        self.assertIsNone(compose_problem(text, STACKS / "nas"))
+
+    def test_fan_out_from_none_writes_move_rules(self):
+        stack = movies_stack()
+        edits.change_hopper(stack, "filter", {"process": "none"})
+        edits.fan_out(stack, "filter", "movies")
+        self.assertEqual(stack.hopper("filter").process, 'move\n"" movies/{name}')
+
+    def test_fan_out_leaves_a_module_alone(self):
+        # A module may name files itself: you have a plan for it.
+        stack = movies_stack()
+        edits.change_hopper(stack, "filter", {"process": ". --sort", "process_repo": "http://gitea/hopper/sorter.git"})
+        edits.add_hopper(stack, "shorts", MOVIES)
+        edits.connect(stack, "filter", "movies")
+        self.assertIsNone(edits.fan_out(stack, "filter", "shorts"))
+        self.assertEqual(stack.hopper("filter").process, ". --sort")
+
+    def test_fan_out_keeps_a_catch_all_last_and_rules_already_there(self):
+        stack = movies_stack()
+        edits.change_hopper(stack, "filter", {"process": "copy *.mkv movies/{name} '{parent}/{name}'"})
+        edits.fan_out(stack, "filter", "movies")         # movies has its rule already
+        self.assertEqual(stack.hopper("filter").process, "copy *.mkv movies/{name} '{parent}/{name}'")
+        edits.add_hopper(stack, "shorts", MOVIES)
+        edits.fan_out(stack, "filter", "shorts")
+        self.assertEqual(stack.hopper("filter").process,
+                         'copy\n*.mkv movies/{name}\n"" shorts/{name}\n{parent}/{name}')
 
     def test_change_a_hoppers_own_settings(self):
         stack = movies_stack()
@@ -249,3 +306,30 @@ class ConnectTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class JoinFoldersTests(unittest.TestCase):
+    """A line from one folder to another: a new move hopper between them."""
+
+    def test_a_line_between_two_folders_is_a_move_hopper(self):
+        stack = read_stack(stack_text("nas/media.yaml"))
+        hopper = edits.join_folders(stack, f"{MOVIES}/_extras", f"{MOVIES}/sorted", "move-sorted")
+        self.assertEqual((hopper.input, hopper.output, hopper.process),
+                         (f"{MOVIES}/_extras", f"{MOVIES}/sorted", 'move\n"" {parent}/{name}'))
+        self.assertEqual([share.path.name for share in hopper.shares], ["movies"])
+        self.assertEqual(problems(stack), ["move-sorted's rule into {parent}/{name} has no globs yet, "
+                                           "so it moves nothing: type them in its form"])
+        self.assertIsNone(compose_problem(write_stack(stack), STACKS / "nas"))
+
+    def test_what_joining_folders_refuses(self):
+        stack = read_stack(stack_text("nas/media.yaml"))
+        for source, sink, why in (
+                (f"{MOVIES}/_download", f"{MOVIES}/extras", "movies already watches"),
+                (f"{MOVIES}/a", "/volume2/tv/a", "can't cross shares"),
+                ("/volume9/x/a", f"{MOVIES}/b", "isn't inside one of the stack's shares"),
+                (f"{MOVIES}/.hopperyard/media/pass/x", f"{MOVIES}/b", "keeps for itself"),
+                (f"{MOVIES}/a", f"{MOVIES}/a", "can't feed itself")):
+            with self.subTest(source=source), self.assertRaisesRegex(EditError, why):
+                edits.join_folders(stack, source, sink, "joiner")
+        with self.assertRaisesRegex(EditError, "already has a service called movies"):
+            edits.join_folders(stack, f"{MOVIES}/a", f"{MOVIES}/b", "movies")

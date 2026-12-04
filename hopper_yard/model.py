@@ -127,6 +127,22 @@ class Hopper:
         return self.words[1:]
 
     @property
+    def runs(self) -> str:
+        """What kind of thing it runs: "repo" (a module from git), "mounted" (a
+        module folder at /process), "built-in" (hopper's own move, copy, rename
+        or none), "unchosen" (hopper's default "." with no module given) or
+        "unknown" (a first word hopper refuses)."""
+        first = self.words[0] if self.words else "?"
+        kind = blueprint.module_kind(first)
+        if kind != "yours":
+            return kind
+        if self.process_repo:
+            return "repo"
+        if any(m.target == blueprint.PROCESS_DIR for m in self.mounts):
+            return "mounted"
+        return "unchosen"
+
+    @property
     def steps(self) -> list[list[str]] | None:
         """HOPPER_POSTPROCESS split into steps; None when unset (hopper then runs
         every script in /postprocess)."""
