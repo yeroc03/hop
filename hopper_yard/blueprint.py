@@ -52,6 +52,17 @@ BUILT_IN_WORDS = ("move", "mv", "copy", "cp", "rename", "none", "null")
 
 NAME_RULE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
 
+# What a hopper (and the group's web UI) reads from the stack's env file, beside
+# its HOPPER_ settings: (name, what it's for, needed, secret).
+CONTAINER_VARIABLES = (
+    ("PUID", "the user every hopper and the web UI run as (id -u on the NAS)", True, False),
+    ("PGID", "their group (id -g on the NAS)", True, False),
+    ("TZ", "the time zone for times in logs and job names (America/New_York)", False, False),
+    ("APPRISE_URLS", "where hopper's messages go, as Apprise URLs (gotify://HOST/TOKEN); "
+                     "the notify step needs it", False, True),
+)
+NOTIFY_STEP = "notify"
+
 # hopper's move (also copy and rename): its rules, the files then where they go.
 MOVE_WORDS = ("move", "mv", "copy", "cp", "rename")
 NONE_WORDS = ("none", "null")
