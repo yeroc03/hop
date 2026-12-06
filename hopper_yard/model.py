@@ -27,9 +27,22 @@ YARD_FOLDER = ".hopperyard"     # in each share: the chain folders between hoppe
 
 @dataclass
 class Mount:
-    """One of a service's volumes: a path on the NAS (source) seen inside the container (target)."""
+    """One of a service's volumes: a path on the NAS (source) seen inside the container (target).
+
+    A trailing slash is dropped from both, so /volume2/movies/ is the same
+    place as /volume2/movies: compose itself keeps it on the source and drops
+    it from the target, and a share is a mount whose two sides are the same."""
     source: str
     target: str
+
+    def __post_init__(self) -> None:
+        self.source = without_trailing_slash(self.source)
+        self.target = without_trailing_slash(self.target)
+
+
+def without_trailing_slash(path: str) -> str:
+    """/volume2/movies/ -> /volume2/movies; / stays /."""
+    return path.rstrip("/") or ("/" if path.startswith("/") else path)
 
 
 @dataclass(frozen=True)
