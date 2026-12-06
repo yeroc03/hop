@@ -125,13 +125,34 @@ def _circles_from(start: str, feeds: dict[str, list[str]]) -> list[list[str]]:
     return found
 
 
+def own_path(stack: Stack) -> list[Problem]:
+    """Each share is mounted at its own path (/volume2/movies:/volume2/movies):
+    modules hand job folders' paths to tool containers, which Docker reads on
+    the NAS, and deploy makes a hopper's folders only inside such a share. A
+    share mounted under another name (/volume2/movies:/movies) is said so here,
+    before deploying, rather than as "no share"."""
+    problems = []
+    for hopper in stack.hoppers:
+        folders = [f for f in (hopper.input_folder, hopper.output_folder, hopper.unprocessed_folder) if f]
+        for mount in hopper.mounts:
+            if not mount.source or mount.source == mount.target or mount.target.startswith("/run/"):
+                continue
+            inside = PurePosixPath(mount.target)
+            if any(folder == inside or folder.is_relative_to(inside) for folder in folders):
+                problems.append(Problem(
+                    f"{hopper.label} mounts {mount.source} at {mount.target}: mount each share at its "
+                    f"own path ({mount.source}:{mount.source}) and use that path in its settings",
+                    [hopper.label]))
+    return problems
+
+
 def one_share(stack: Stack) -> list[Problem]:
     """A hopper's three folders are in one share it mounts: hopper moves files
     by rename, and a rename can't cross from one share (a subvolume) to another."""
     problems = []
     for hopper in stack.hoppers:
-        if hopper.input is None:
-            continue
+        if hopper.input is None or own_path(Stack(hoppers=[hopper])):
+            continue                                    # own_path says it better
         if not hopper.shares:
             problems.append(Problem(f"{hopper.label} mounts no share", [hopper.label]))
             continue
@@ -231,5 +252,5 @@ def move_rules(stack: Stack) -> list[Problem]:
     return problems
 
 
-CHECKS = (stack_name, hopper_names, inputs, one_watcher, nested_watchers, circles, one_share,
+CHECKS = (stack_name, hopper_names, inputs, one_watcher, nested_watchers, circles, own_path, one_share,
           broken_pipes, namespaces, move_rules)
