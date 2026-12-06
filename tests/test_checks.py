@@ -73,6 +73,17 @@ class FolderRuleTests(unittest.TestCase):
     def test_no_share_mounted(self):
         self.assertEqual(messages(hopper("a", "/volume2/movies/in", shares=())), ["a mounts no share"])
 
+    def test_a_share_mounted_under_another_name_is_said_so_before_deploying(self):
+        one = hopper("a", "/movies/in", shares=())
+        one.mounts = [Mount("/volume2/movies", "/movies"), Mount("/volume1/docker/hopper/x/a/data", "/data")]
+        self.assertEqual(messages(one), ["a mounts /volume2/movies at /movies: mount each share at its own "
+                                         "path (/volume2/movies:/volume2/movies) and use that path in its settings"])
+
+    def test_a_share_written_with_a_trailing_slash_is_its_own_path(self):
+        one = hopper("a", "/volume2/movies/in", shares=())
+        one.mounts = [Mount("/volume2/movies/", "/volume2/movies/")]
+        self.assertEqual(messages(one), [])
+
 
 class NamespaceTests(unittest.TestCase):
     """.hopperyard/<stack> holds only this stack's chain folders; .hopper only workspaces."""

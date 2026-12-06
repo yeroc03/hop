@@ -103,3 +103,17 @@ class HopperTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MountTests(unittest.TestCase):
+
+    def test_a_trailing_slash_is_the_same_place(self):
+        self.assertEqual(Mount("/volume2/movies/", "/volume2/movies/"), Mount("/volume2/movies", "/volume2/movies"))
+        self.assertEqual(Mount("/", "/host").source, "/")
+
+    def test_a_share_written_with_slashes_is_a_share(self):
+        # compose config keeps the slash on the source and drops it from the target.
+        one = Hopper(name="movies", input="/volume2/movies/_download",
+                     mounts=[Mount("/volume2/movies/", "/volume2/movies")])
+        self.assertEqual(one.shares, [Share(P("/volume2/movies"))])
+        self.assertEqual(one.share, Share(P("/volume2/movies")))

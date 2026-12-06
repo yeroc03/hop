@@ -61,7 +61,18 @@ CONTAINER_VARIABLES = (
     ("APPRISE_URLS", "where hopper's messages go, as Apprise URLs (gotify://HOST/TOKEN); "
                      "the notify step needs it", False, True),
     ("YARD_URL", "hopper-yard's address: the stack's web UI links back here", False, False),
+    ("HOPPER_GIT_TOKEN", "a read-only Gitea token for modules from git (HOPPER_PROCESS_REPO); "
+                         "only hoppers with a repo use it", False, True),
 )
+
+# HOPPER_ names hopper reads from its environment as secrets, never as
+# settings (hopper's config.SECRETS): they belong in the stack's env file,
+# beside the group's other secrets, where every other HOPPER_ name is refused.
+SECRETS = ("HOPPER_GIT_TOKEN",)
+
+
+def is_secret(name: str) -> bool:
+    return name in SECRETS
 NOTIFY_STEP = "notify"
 DELETE_STEP = "delete"          # removes the job's originals from the input folder, once placed
 ALL_STEPS = "*"                 # every script in /postprocess
