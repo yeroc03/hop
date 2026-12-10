@@ -22,7 +22,7 @@ services:
       HOPPER_INPUT: /volume2/movies/_encode
       HOPPER_OUTPUT: /volume2/movies/.hopperyard/fanin/into/movies
       HOPPER_UNPROCESSED: _unsorted
-      HOPPER_PROCESS_REPO: http://gitea.home.lan/hopper/ffmpeg.git@v1.0
+      HOPPER_PROCESS: http://gitea.home.lan/hopper/ffmpeg.git@v1.0
     volumes:
       - /volume1/docker/hopper/fanin/encode/data:/data
       - /volume2/movies:/volume2/movies
@@ -35,7 +35,7 @@ services:
       HOPPER_WORKSPACE: /volume2/movies/.hopper/movies
       HOPPER_OUTPUT: /volume2/movies/sorted
       HOPPER_UNPROCESSED: /volume2/movies/_unsorted
-      HOPPER_PROCESS_REPO: http://gitea.home.lan/hopper/filebot.git@v1.3
+      HOPPER_PROCESS: http://gitea.home.lan/hopper/filebot.git@v1.3
     volumes:
       - /volume1/docker/hopper/fanin/movies/data:/data
       - /volume2/movies:/volume2/movies

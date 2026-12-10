@@ -1,0 +1,77 @@
+# written by hopper-yard from sorting.hop: from here on, this file is the stack
+name: sorting
+
+services:
+  web-ui:
+    image: hopper-web:latest
+    container_name: hopper-sorting-web-ui
+    restart: unless-stopped        # no init: it handles docker stop itself
+    command: ["--root", "/volume1/docker/hopper/sorting"]
+    env_file: stack.env            # it only reads PUID, PGID and TZ
+    ports: ["8380:8380"]
+    volumes:
+      - /volume1/docker/hopper/sorting:/volume1/docker/hopper/sorting      # finds <hopper>/data/hopper.db inside
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    cap_add: [SETUID, SETGID]      # to become PUID:PGID, then never again
+    security_opt: ["no-new-privileges:true"]
+  sort:
+    image: hopper:latest
+    container_name: hopper-sorting-sort
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 30s
+    env_file:
+      stack.env
+    environment:
+      HOPPER_NAME: sort
+      HOPPER_INPUT: ${INBOX:?}/_download
+      HOPPER_OUTPUT: ${INBOX:?}/sorted
+      HOPPER_PROCESS: |-
+        move
+        *.jpg *.heic images/{mtime:%Y/%m}/{name}
+        *.txt *.md text/{parent}/{name}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /volume1/docker/hopper/sorting/sort/data:/data
+      - ${INBOX:?}:${INBOX:?}
+  split:
+    image: hopper:latest
+    container_name: hopper-sorting-split
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 30s
+    env_file:
+      stack.env
+    environment:
+      HOPPER_NAME: split
+      HOPPER_INPUT: ${INBOX:?}/_staged
+      HOPPER_OUTPUT: ${INBOX:?}/_split
+      HOPPER_PROCESS: |-
+        move
+        Screenshot* shots/{parent}/{name}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /volume1/docker/hopper/sorting/split/data:/data
+      - ${INBOX:?}:${INBOX:?}
+  shots:
+    image: hopper:latest
+    container_name: hopper-sorting-shots
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 30s
+    env_file:
+      stack.env
+    environment:
+      HOPPER_NAME: shots
+      HOPPER_INPUT: ${INBOX:?}/_split/shots
+      HOPPER_OUTPUT: ${INBOX:?}/screenshots
+      HOPPER_PROCESS: |-
+        move
+        {mtime:%Y}/{name}
+      HOPPER_POSTPROCESS: delete
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /volume1/docker/hopper/sorting/shots/data:/data
+      - ${INBOX:?}:${INBOX:?}

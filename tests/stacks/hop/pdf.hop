@@ -1,0 +1,23 @@
+// The owner's splitter, with |: each branch needs a hopper, since $output
+// isn't inside split's output; delete on both takers comes from |.
+stack pdf
+env stack.env
+
+<BOOKS> = /volume2/books
+
+@create_pdf = pdf_printer
+
+$books   = <BOOKS>
+$input   = $books(_download)
+$output  = $books(converted)
+$rejects = $books(_unsorted)
+
+#split   = (@move +cleanup)
+#convert = (@create_pdf)
+#pdfs    = (@move)
+
+default 2> $rejects
+
+$input > #split
+#split *.pdf  | #pdfs    > $output
+#split *.epub | #convert > $output

@@ -12,13 +12,12 @@ services:
       HOPPER_INPUT: /volume2/music/_download
       HOPPER_OUTPUT: sorted
       HOPPER_UNPROCESSED: _unsorted
-      HOPPER_PROCESS_REPO: http://gitea.home.lan/hopper/beets.git
-      HOPPER_PROCESS: .
+      HOPPER_PROCESS: http://gitea.home.lan/hopper/beets.git
       CLEANUP_PATTERNS: >-
         *.jpg *.jpeg *.m3u *.log *.cue *.m3u8 *.txt *.nfo Thumbs.db .DS_Store *sample.*
       HOPPER_POSTPROCESS: >-
         cleanup;
-        gotify;
+        notify;
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - /volume2/music:/volume2/music

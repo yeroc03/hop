@@ -1,0 +1,7 @@
+// The smallest, all defaults (hop.md): copies everything, keeps originals.
+stack journal
+<INBOX>
+$inbox = <INBOX>
+$in    = $inbox(_download)
+#copy  = (@move)
+$in > #copy

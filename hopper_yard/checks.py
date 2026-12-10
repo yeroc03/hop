@@ -14,7 +14,7 @@ from pathlib import PurePosixPath
 
 from . import blueprint
 from .compose import project_name_problem
-from .model import YARD_FOLDER, Stack
+from .model import YARD_FOLDER, Stack, is_aside_pipe
 
 
 @dataclass
@@ -182,7 +182,8 @@ def broken_pipes(stack: Stack) -> list[Problem]:
 def namespaces(stack: Stack) -> list[Problem]:
     """Each hidden folder keeps to its own: .hopperyard/<stack> holds this
     stack's chain folders and nothing else, and .hopper holds hoppers'
-    workspaces, which no hopper watches or fills."""
+    workspaces, which no hopper watches or fills. A hopper sets aside into the
+    yard only through an aside pipe (.hopperyard/<stack>/aside/<watcher>)."""
     problems = []
     for folder in stack.folders().values():
         users = folder.watched_by + folder.filled_by + folder.set_aside_by
@@ -199,7 +200,10 @@ def namespaces(stack: Stack) -> list[Problem]:
         uses = hopper.uses()
         for setting, what in ((blueprint.UNPROCESSED, "sets files aside"),
                               (blueprint.WORKSPACE, "keeps its workspace")):
-            if YARD_FOLDER in PurePosixPath(uses[setting]).parts:
+            folder = PurePosixPath(uses[setting])
+            if setting == blueprint.UNPROCESSED and is_aside_pipe(folder):
+                continue                    # its leftovers feed another hopper (.hop's 2|)
+            if YARD_FOLDER in folder.parts:
                 problems.append(Problem(f"{hopper.label} {what} inside .hopperyard ({uses[setting]}), "
                                         "which holds only the folders between hoppers",
                                         [hopper.label], uses[setting]))

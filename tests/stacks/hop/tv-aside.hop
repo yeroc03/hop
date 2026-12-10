@@ -1,0 +1,21 @@
+// tv.hop with 2|: $retry goes, and the graph is one line.
+stack tv-aside
+env stack.env
+
+<TV> = /volume2/tv
+
+$share    = <TV>
+$input    = $share(_download)
+$output   = $share(sorted)
+$unsorted = $share(_unsorted)
+
+@filebot       = filebot
+@filebot_tv    = @filebot(TheTVDB "{ny}/{n} - {s00e00} - {t}")
+@filebot_anime = @filebot(AniDB "{ny}/{n} - {e} - {t}" --lang en)
+
+#tv    = (@filebot_tv +cleanup +jellyfin +notify)
+#anime = (@filebot_anime +jellyfin +notify)
+
+default 2> $unsorted
+
+$input > #tv > $output 2| #anime > $output

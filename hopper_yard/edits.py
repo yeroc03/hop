@@ -27,7 +27,7 @@ from pathlib import PurePosixPath
 
 from . import blueprint, templates
 from .compose import project_name_problem
-from .model import YARD_FOLDER, Hopper, Mount, Share, Stack
+from .model import ASIDE, YARD_FOLDER, Hopper, Mount, Share, Stack
 from .templates import DEFAULT_SETUP, Setup
 from .translate import read_stack
 
@@ -62,7 +62,7 @@ def name_stack(stack: Stack, name: str) -> None:
 
 def add_hopper(stack: Stack, name: str, share: str, input: str | None = None,
                output: str | None = None, unprocessed: str | None = None,
-               process: str | None = None, process_repo: str | None = None,
+               process: str | None = None,
                postprocess: str | None = None, setup: Setup = DEFAULT_SETUP) -> Hopper:
     """Add a hopper to the stack, in a share (its band on the board).
 
@@ -81,7 +81,7 @@ def add_hopper(stack: Stack, name: str, share: str, input: str | None = None,
         raise EditError(f"{input} isn't in the share {share}")
 
     hopper = Hopper(name=name, input=input, output=output, unprocessed=unprocessed,
-                    process=process, process_repo=process_repo, postprocess=postprocess,
+                    process=process, postprocess=postprocess,
                     service=name)
     hopper.mounts = [Mount(blueprint.DOCKER_SOCKET, blueprint.DOCKER_SOCKET),
                      Mount(templates.data_folder(setup, stack.name, name), blueprint.DATA_DIR),
@@ -97,7 +97,7 @@ def remove_hopper(stack: Stack, name: str) -> None:
 
 # The settings a hopper's form can change. Not its name: its service, its data
 # folder and its job history are named after it.
-CHANGEABLE = ("input", "output", "unprocessed", "workspace", "process", "process_repo", "postprocess")
+CHANGEABLE = ("input", "output", "unprocessed", "workspace", "process", "postprocess")
 
 
 def change_hopper(stack: Stack, name: str, changes: dict[str, str | None]) -> None:
@@ -158,6 +158,33 @@ def connect(stack: Stack, upstream: str, downstream: str, branch: str | None = N
     return deletes(taker)
 
 
+def connect_aside(stack: Stack, upstream: str, downstream: str) -> str | None:
+    """Make what one hopper sets aside feed another (.hop's 2|): upstream's
+    unprocessed folder becomes a chain folder named after the hopper it feeds,
+    aside/<downstream>, which downstream watches. The one case of setting aside
+    into the yard (checks.namespaces allows it): downstream must set aside
+    somewhere of its own, since the pipe is its feeder's unprocessed folder.
+
+    Like any hopper fed from a chain folder, downstream deletes what it takes
+    and keeps its workspace out of the yard. Returns that in words, or None."""
+    if stack.name is None:
+        raise EditError("name the stack first: its chain folders are under its name")
+    feeder, taker = stack.hopper(upstream), stack.hopper(downstream)
+    if feeder is taker:
+        raise EditError(f"{upstream} can't feed itself")
+    share = feeder.share
+    if share is None:
+        raise EditError(f"{upstream} mounts no share")
+    if share not in taker.shares:
+        raise EditError(f"{downstream} doesn't mount {share.path}, the share {upstream} works in: "
+                        "a pipeline stays in one share, since files move by rename")
+    folder = chain_folder(share, stack.name, ASIDE, taker.name)
+    feeder.unprocessed = folder
+    taker.input = folder
+    _keep_out_of_the_yard(taker, feeder, share)
+    return deletes(taker)
+
+
 def fan_out(stack: Stack, upstream: str, downstream: str) -> str | None:
     """Make upstream feed downstream as well as every hopper it feeds now: each
     gets a branch of its output named after it (pass/<upstream>/<taker>), and
@@ -195,8 +222,7 @@ def deletes(taker: Hopper) -> str | None:
         return None                         # hopper couldn't read them: left as written
     if steps and any(step[:1] == [blueprint.DELETE_STEP] for step in steps):
         return None
-    mounted = any(mount.target == blueprint.POSTPROCESS_DIR for mount in taker.mounts)
-    taker.postprocess = blueprint.with_step(taker.postprocess, blueprint.DELETE_STEP, mounted)
+    taker.postprocess = blueprint.with_step(taker.postprocess, blueprint.DELETE_STEP)
     return f"{taker.name} deletes what it takes from {taker.input_folder.parent.name}/{taker.input_folder.name}"
 
 
@@ -222,18 +248,18 @@ def branch_rules(stack: Stack, feeder: Hopper) -> str | None:
         "" ebooks/{name}
         "" comics/{name}
 
-    Only for a splitter with no module of its own: none chosen yet, or hopper's
-    none (which places nothing, so can't fill a branch), get these rules;
-    hopper's move, copy or rename keeps its rules and gains one for each branch
-    no rule goes to yet. A module (from git or mounted) is left as it is: you
-    may have a plan for it (it may name files itself). Returns what was
-    written, in words, or None."""
+    Only for a splitter with no processor of its own: none chosen yet, or
+    hopper's none (which places nothing, so can't fill a branch), get these
+    rules; hopper's move, copy or rename keeps its rules and gains one for each
+    branch no rule goes to yet. A processor from a repository or a folder is
+    left as it is: you may have a plan for it (it may name files itself).
+    Returns what was written, in words, or None."""
     names = branches(stack, feeder)
     if not names:
         return None
     kind, words = feeder.runs, feeder.words
     first = words[0] if words else ""
-    if kind == "unchosen" or (kind == "built-in" and first in blueprint.NONE_WORDS):
+    if kind == "unchosen" or (kind == "built-in" and first == blueprint.NONE):
         word, rules = "move", []
     elif kind == "built-in" and first in blueprint.MOVE_WORDS:
         word, rules = first, blueprint.move_rules(words[1:])
@@ -368,6 +394,7 @@ def _outside_the_yard(folder: str | None) -> bool:
 
 
 def chain_folder(share: Share, stack: str, kind: str, name: str) -> str:
-    """A folder between hoppers: <share>/.hopperyard/<stack>/pass/<feeder>, or
-    <share>/.hopperyard/<stack>/into/<watcher>."""
+    """A folder between hoppers: <share>/.hopperyard/<stack>/pass/<feeder>,
+    <share>/.hopperyard/<stack>/into/<watcher>, or
+    <share>/.hopperyard/<stack>/aside/<watcher> (one hopper's leftovers)."""
     return str(share.path / YARD_FOLDER / stack / kind / name)

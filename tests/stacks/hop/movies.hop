@@ -1,0 +1,24 @@
+// Two sources, one FileBot: a move hopper takes downloads into a merge
+// folder, which an encoder also fills.
+stack movies
+<MOVIES> = /volume2/movies
+
+@filebot = filebot:v1.0
+@ffmpeg  = ffmpeg:v1.0
+
+$movies    = <MOVIES>
+$downloads = $movies(_download)
+$to_encode = $movies(_encode)
+$staged    = $movies(_staged)
+$sorted    = $movies(sorted)
+$unsorted  = $movies(_unsorted)
+
+// no delete: Syncthing owns _download
+#take   = (@move)
+#encode = (@ffmpeg("-c:v libx265 -crf 22 -c:a copy") +delete)
+#movies = (@filebot(TheMovieDB "{ny} {vf}") +delete +cleanup +notify +jellyfin)
+
+$downloads > #take   > $staged
+$to_encode > #encode > $staged
+$staged    > #movies > $sorted
+#take, #encode, #movies 2> $unsorted

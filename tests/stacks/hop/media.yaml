@@ -1,0 +1,109 @@
+# written by hopper-yard from media.hop: from here on, this file is the stack
+name: media
+
+services:
+  web-ui:
+    image: hopper-web:latest
+    container_name: hopper-media-web-ui
+    restart: unless-stopped        # no init: it handles docker stop itself
+    command: ["--root", "/volume1/docker/hopper/media"]
+    env_file: stack.env            # it only reads PUID, PGID and TZ
+    ports: ["8380:8380"]
+    volumes:
+      - /volume1/docker/hopper/media:/volume1/docker/hopper/media      # finds <hopper>/data/hopper.db inside
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    cap_add: [SETUID, SETGID]      # to become PUID:PGID, then never again
+    security_opt: ["no-new-privileges:true"]
+  books:
+    image: hopper:latest
+    container_name: hopper-media-books
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 30s
+    env_file:
+      stack.env
+    environment:
+      HOPPER_NAME: books
+      HOPPER_INPUT: /volume2/books/_download
+      HOPPER_OUTPUT: /volume2/books/sorted
+      HOPPER_UNPROCESSED: /volume2/books/_unsorted
+      HOPPER_PROCESS: http://gitea.home.lan/hopper/ebook.git
+      HOPPER_POSTPROCESS: |-
+        cleanup;
+        http://gitea.home.lan/hopper-postprocessor/calibre-add.git;
+        notify
+      HOPPER_MAX_FILES: '25'
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /volume1/docker/hopper/media/books/data:/data
+      - /volume2/books:/volume2/books
+  movies:
+    image: hopper:latest
+    container_name: hopper-media-movies
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 30s
+    env_file:
+      stack.env
+    environment:
+      HOPPER_NAME: movies
+      HOPPER_INPUT: /volume2/movies/_download
+      HOPPER_OUTPUT: /volume2/movies/sorted
+      HOPPER_UNPROCESSED: /volume2/movies/_unsorted
+      HOPPER_PROCESS: "http://gitea.home.lan/hopper/filebot.git TheMovieDB '{ny} {vf}' --file-filter 'f.video && minutes >= 3' -non-strict"
+      HOPPER_POSTPROCESS: |-
+        cleanup;
+        notify;
+        jellyfin
+      CLEANUP_PATTERNS: '*.nfo *.sfv *.srr *.url *.lnk *.exe *.md5 *.par2 Thumbs.db .DS_Store *.txt *.jpg *.jpeg *.png *.srt *.sub *.idx *sample.* *sample/** *trailer.* *trailer/**'
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /volume1/docker/hopper/media/movies/data:/data
+      - /volume2/movies:/volume2/movies
+  music:
+    image: hopper:latest
+    container_name: hopper-media-music
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 30s
+    env_file:
+      stack.env
+    environment:
+      HOPPER_NAME: music
+      HOPPER_INPUT: /volume2/music/_download
+      HOPPER_OUTPUT: /volume2/music/sorted
+      HOPPER_UNPROCESSED: /volume2/music/_unsorted
+      HOPPER_PROCESS: http://gitea.home.lan/hopper/beets.git
+      HOPPER_POSTPROCESS: |-
+        cleanup;
+        notify
+      CLEANUP_PATTERNS: '*.jpg *.jpeg *.m3u *.log *.cue *.m3u8 *.txt *.nfo Thumbs.db .DS_Store *sample.*'
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /volume1/docker/hopper/media/music/data:/data
+      - /volume2/music:/volume2/music
+  tv:
+    image: hopper:latest
+    container_name: hopper-media-tv
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 30s
+    env_file:
+      stack.env
+    environment:
+      HOPPER_NAME: tv
+      HOPPER_INPUT: /volume2/tv/_download
+      HOPPER_OUTPUT: /volume2/tv/sorted
+      HOPPER_UNPROCESSED: /volume2/tv/_unsorted
+      HOPPER_PROCESS: "http://gitea.home.lan/hopper/filebot.git TheTVDB '{n}/{n} - {s00e00} - {t}' --file-filter 'f.video && minutes >= 3'"
+      HOPPER_POSTPROCESS: |-
+        cleanup;
+        notify;
+        jellyfin
+      CLEANUP_PATTERNS: '*.nfo *.sfv *.srr *.url *.lnk *.exe *.md5 *.par2 Thumbs.db .DS_Store *.txt *.jpg *.jpeg *.png *.srt *.sub *.idx *sample.* *sample/** *trailer.* *trailer/**'
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /volume1/docker/hopper/media/tv/data:/data
+      - /volume2/tv:/volume2/tv

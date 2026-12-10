@@ -20,9 +20,13 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 
+from hopper import contract
+from hopper.contract import ContractError
+
 from . import blueprint
 
 YARD_FOLDER = ".hopperyard"     # in each share: the chain folders between hoppers, by stack
+ASIDE = "aside"                 # .hopperyard/<stack>/aside/<watcher>: one hopper's leftovers, another's input
 
 
 @dataclass
@@ -67,9 +71,8 @@ class Hopper:
     output: str | None = None           # HOPPER_OUTPUT
     unprocessed: str | None = None      # HOPPER_UNPROCESSED
     workspace: str | None = None        # HOPPER_WORKSPACE (not drawn)
-    process: str | None = None          # HOPPER_PROCESS
-    process_repo: str | None = None     # HOPPER_PROCESS_REPO
-    postprocess: str | None = None      # HOPPER_POSTPROCESS
+    process: str | None = None          # HOPPER_PROCESS: the processor, by its source, and arguments
+    postprocess: str | None = None      # HOPPER_POSTPROCESS: the steps, each by its source
     service: str | None = None          # its compose service
     mounts: list[Mount] = field(default_factory=list)
 
@@ -85,7 +88,7 @@ class Hopper:
         return {blueprint.NAME: self.name, blueprint.INPUT: self.input,
                 blueprint.OUTPUT: self.output, blueprint.UNPROCESSED: self.unprocessed,
                 blueprint.WORKSPACE: self.workspace, blueprint.PROCESS: self.process,
-                blueprint.PROCESS_REPO: self.process_repo, blueprint.POSTPROCESS: self.postprocess}
+                blueprint.POSTPROCESS: self.postprocess}
 
     def uses(self) -> dict[str, str]:
         """The settings it actually runs with: hopper's defaults filled in."""
@@ -113,58 +116,74 @@ class Hopper:
     # -- what it runs --------------------------------------------------------------------
 
     @property
-    def words(self) -> list[str]:
-        """HOPPER_PROCESS split into words ([] if hopper couldn't read it)."""
+    def command(self) -> contract.Command | None:
+        """Its processor and arguments as hopper reads them (None: hopper wouldn't)."""
         try:
-            return blueprint.split_process(self.uses()[blueprint.PROCESS])
-        except ValueError:
-            return []
+            return blueprint.read_process(self.uses()[blueprint.PROCESS])
+        except ContractError:
+            return None
 
     @property
-    def module(self) -> str:
-        """What runs, in words: a repo, the folder mounted at /process, or a built-in."""
-        first = self.words[0] if self.words else "?"
-        kind = blueprint.module_kind(first)
-        if kind == "built-in":
-            return f"built-in {first}"
-        if kind == "unknown":
-            return f"unknown ({first!r})"
-        if self.process_repo:
-            pinned = "@" in self.process_repo.rsplit("/", 1)[-1]
-            return self.process_repo + ("" if pinned else " (unpinned)")
-        mounted = [m.source for m in self.mounts if m.target == blueprint.PROCESS_DIR]
-        return mounted[0] if mounted else "the module at /process"
+    def words(self) -> list[str]:
+        """HOPPER_PROCESS as written, in words: its source, then its arguments ([] if
+        hopper couldn't read it)."""
+        return self.command.words if self.command else []
 
     @property
     def arguments(self) -> list[str]:
         return self.words[1:]
 
     @property
+    def module(self) -> str:
+        """What runs, in words: hopper's own, a repository (and its pin), or a folder."""
+        command = self.command
+        if command is None:
+            return f"unknown ({(self.process or '').split()[0] if self.process else '?'!r})"
+        source = command.source
+        if source.kind == contract.HOPPER:
+            return f"hopper's own {command.words[0]}"
+        if source.kind == contract.GIT:
+            return str(source) + ("" if source.ref else " (unpinned)")
+        return source.where
+
+    @property
     def runs(self) -> str:
-        """What kind of thing it runs: "repo" (a module from git), "mounted" (a
-        module folder at /process), "built-in" (hopper's own move, copy, rename
-        or none), "unchosen" (hopper's default "." with no module given) or
-        "unknown" (a first word hopper refuses)."""
-        first = self.words[0] if self.words else "?"
-        kind = blueprint.module_kind(first)
-        if kind != "yours":
-            return kind
-        if self.process_repo:
-            return "repo"
-        if any(m.target == blueprint.PROCESS_DIR for m in self.mounts):
-            return "mounted"
-        return "unchosen"
+        """What kind of thing it runs: "repo" (a processor from a repository), "folder"
+        (a processor's folder), "built-in" (hopper's own move, copy ... or none),
+        "unchosen" (nothing chosen: hopper runs move) or "unknown" (a first word hopper
+        refuses)."""
+        if not self.process or not self.process.strip():
+            return "unchosen"
+        command = self.command
+        if command is None:
+            return "unknown"
+        return {contract.HOPPER: "built-in", contract.GIT: "repo",
+                contract.FOLDER: "folder"}[command.source.kind]
 
     @property
     def steps(self) -> list[list[str]] | None:
-        """HOPPER_POSTPROCESS split into steps; None when unset (hopper then runs
-        every script in /postprocess)."""
-        if not self.postprocess or not self.postprocess.strip():
-            return None
+        """HOPPER_POSTPROCESS as steps, each its words as written; None when there are
+        none (unset, or none), [] when hopper couldn't read it."""
         try:
-            return blueprint.split_steps(self.postprocess)
-        except ValueError:
+            steps = [step.words for step in blueprint.read_postprocess(self.postprocess)]
+        except ContractError:
             return []
+        return steps or None
+
+    @property
+    def code_folders(self) -> set[str]:
+        """The folders and files its code comes from, named by their paths: mounted at
+        their own paths like a share, but code, not a share."""
+        found = set()
+        sources = [self.command.source] if self.command else []
+        try:
+            sources += [step.source for step in blueprint.read_postprocess(self.postprocess)]
+        except ContractError:
+            pass
+        for source in sources:
+            if source.kind == contract.FOLDER:
+                found.add(source.where)
+        return found
 
     # -- where it works ------------------------------------------------------------------
 
@@ -172,8 +191,10 @@ class Hopper:
     def shares(self) -> list[Share]:
         """The shares it mounts: each mounted at its own path on the NAS, which is
         how hopper's shares are mounted (the Docker socket aside)."""
+        code = self.code_folders
         return [Share(PurePosixPath(m.source)) for m in self.mounts
-                if m.source and m.source == m.target and m.source != blueprint.DOCKER_SOCKET]
+                if m.source and m.source == m.target and m.source != blueprint.DOCKER_SOCKET
+                and m.source not in code]
 
     def share_of(self, folder: PurePosixPath | None) -> Share | None:
         """The share it mounts that holds a folder, if any."""
@@ -230,6 +251,17 @@ class Folder:
         if filled:
             return "sink"
         return "orphan"
+
+
+def is_aside_pipe(path: PurePosixPath) -> bool:
+    """A chain folder one hopper sets aside into and another watches
+    (.hopperyard/<stack>/aside/<watcher>, .hop's 2|): the one case of setting
+    aside into the yard."""
+    parts = path.parts
+    if YARD_FOLDER not in parts:
+        return False
+    after = parts[parts.index(YARD_FOLDER) + 1:]
+    return len(after) == 3 and after[1] == ASIDE
 
 
 @dataclass

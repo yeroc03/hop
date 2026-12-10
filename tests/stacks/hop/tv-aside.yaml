@@ -1,0 +1,63 @@
+# written by hopper-yard from tv-aside.hop: from here on, this file is the stack
+name: tv-aside
+
+services:
+  web-ui:
+    image: hopper-web:latest
+    container_name: hopper-tv-aside-web-ui
+    restart: unless-stopped        # no init: it handles docker stop itself
+    command: ["--root", "/volume1/docker/hopper/tv-aside"]
+    env_file: stack.env            # it only reads PUID, PGID and TZ
+    ports: ["8380:8380"]
+    volumes:
+      - /volume1/docker/hopper/tv-aside:/volume1/docker/hopper/tv-aside      # finds <hopper>/data/hopper.db inside
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    cap_add: [SETUID, SETGID]      # to become PUID:PGID, then never again
+    security_opt: ["no-new-privileges:true"]
+  tv:
+    image: hopper:latest
+    container_name: hopper-tv-aside-tv
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 30s
+    env_file:
+      stack.env
+    environment:
+      HOPPER_NAME: tv
+      HOPPER_INPUT: ${TV:-/volume2/tv}/_download
+      HOPPER_OUTPUT: ${TV:-/volume2/tv}/sorted
+      HOPPER_UNPROCESSED: ${TV:-/volume2/tv}/.hopperyard/tv-aside/aside/anime
+      HOPPER_PROCESS: "http://gitea.home.lan/hopper/filebot.git TheTVDB '{ny}/{n} - {s00e00} - {t}'"
+      HOPPER_POSTPROCESS: |-
+        cleanup;
+        jellyfin;
+        notify
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /volume1/docker/hopper/tv-aside/tv/data:/data
+      - ${TV:-/volume2/tv}:${TV:-/volume2/tv}
+  anime:
+    image: hopper:latest
+    container_name: hopper-tv-aside-anime
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 30s
+    env_file:
+      stack.env
+    environment:
+      HOPPER_NAME: anime
+      HOPPER_INPUT: ${TV:-/volume2/tv}/.hopperyard/tv-aside/aside/anime
+      HOPPER_OUTPUT: ${TV:-/volume2/tv}/sorted
+      HOPPER_UNPROCESSED: ${TV:-/volume2/tv}/_unsorted
+      HOPPER_WORKSPACE: ${TV:-/volume2/tv}/.hopper/anime
+      HOPPER_PROCESS: "http://gitea.home.lan/hopper/filebot.git AniDB '{ny}/{n} - {e} - {t}' --lang en"
+      HOPPER_POSTPROCESS: |-
+        jellyfin;
+        notify;
+        delete
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /volume1/docker/hopper/tv-aside/anime/data:/data
+      - ${TV:-/volume2/tv}:${TV:-/volume2/tv}

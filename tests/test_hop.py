@@ -1,0 +1,547 @@
+"""The .hop compiler (hopper_yard/hop): hop.md's examples, and hopper-yard new.
+
+stacks/hop holds hop.md's examples as .hop files, each beside the compose
+file it compiles to (written by the compiler, read through by hand). Being in
+stacks/, those files are also round-tripped and given to docker compose by
+the other tests, like every test stack.
+"""
+import contextlib
+import io
+import os
+import random
+import re
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+from helpers import STACKS, stack_text
+
+from hopper_yard import blueprint, checks, docker, edits
+from hopper_yard.cli import main
+from hopper_yard.compose import ComposeFile
+from hopper_yard.hop import HopError, compile_hop
+from hopper_yard.hop.printer import print_hop
+from hopper_yard.hop.tokens import tokens
+from hopper_yard.templates import next_web_port
+from hopper_yard.model import Mount
+from hopper_yard.translate import read_stack, write_stack
+from hopper import contract
+
+HOP = STACKS / "hop"
+FAKE_DOCKER = Path(__file__).resolve().parent / "bin" / "docker"
+
+# The module catalog, as hopper-yard's would answer for short names.
+CATALOG = {name: f"http://gitea.home.lan/hopper/{name}.git"
+           for name in ("filebot", "ebook", "beets", "envelope", "pdf_printer", "ffmpeg", "czkawka")}
+
+
+def examples() -> list[Path]:
+    return sorted(HOP.glob("*.hop"))
+
+
+def compiled(text: str, folder: Path | None = HOP, file: str = "test.hop"):
+    return compile_hop(text, file, folder, CATALOG.get)
+
+
+def errors(text: str) -> list[str]:
+    """The errors compiling text gives, as line:column: message."""
+    try:
+        compiled(text)
+    except HopError as error:
+        return [f"{e.line}:{e.column}: {e.message}" for e in error.errors]
+    raise AssertionError("it compiled")
+
+
+def said(text: str, level: str) -> list[str]:
+    return [f"{m.line}: {m.message}" for m in compiled(text).mistakes if m.level == level]
+
+
+# A small stack to put lines after.
+HEAD = """\
+stack s
+$root = /volume2/x
+$in   = $root(_in)
+$out  = $root(out)
+"""
+
+
+class ExampleTests(unittest.TestCase):
+
+    def test_every_example_compiles_to_the_file_beside_it(self):
+        self.assertGreaterEqual(len(examples()), 10)
+        for hop in examples():
+            with self.subTest(hop.name):
+                done = compiled(hop.read_text(), file=hop.name)
+                self.assertEqual(done.text, hop.with_suffix(".yaml").read_text())
+                self.assertEqual(done.problems, [])
+
+    def test_hopper_yards_checks_find_nothing_wrong_with_them(self):
+        for hop in examples():
+            with self.subTest(hop.name):
+                self.assertEqual([p.message for p in checks.check_stack(read_stack(
+                    hop.with_suffix(".yaml").read_text()))], [])
+
+    def test_reading_the_file_back_gives_the_stack_that_was_built(self):
+        for hop in examples():
+            with self.subTest(hop.name):
+                done = compiled(hop.read_text(), file=hop.name)
+                read = read_stack(done.text)
+                self.assertEqual([h.name for h in read.hoppers], [h.name for h in done.stack.hoppers])
+                for built, back in zip(done.stack.hoppers, read.hoppers):
+                    for setting, value in built.settings().items():
+                        self.assertTrue(blueprint.same_meaning(setting, value, back.settings()[setting]),
+                                        f"{built.name} {setting}: {value!r} became {back.settings()[setting]!r}")
+                    self.assertEqual([(m.source, m.target) for m in built.mounts],
+                                     [(m.source, m.target) for m in back.mounts])
+
+    def test_shuffled_lines_build_the_same_file(self):
+        """Every graph line is a fact, and declarations can go in any order: only
+        the hoppers' declarations (the services' order) and glob lines (the
+        first match wins) keep their order among themselves."""
+        for hop in examples():
+            text = hop.read_text()
+            expected = compiled(text, file=hop.name).text
+            for seed in range(5):
+                with self.subTest(hop.name, seed=seed):
+                    self.assertEqual(compiled(shuffled(text, seed), file=hop.name).text, expected)
+
+
+def shuffled(text: str, seed: int) -> str:
+    """The file's statements in another order: the stack's name first, hopper
+    declarations and glob lines each kept in their own order."""
+    chunks, current, depth = [], [], 0
+    for line in text.splitlines():
+        if not current and (not line.strip() or line.lstrip().startswith("//")):
+            continue
+        current.append(line)
+        depth += line.count("(") - line.count(")")
+        if depth == 0 and not line.rstrip().endswith("|"):
+            chunks.append("\n".join(current))
+            current = []
+
+    def kind(chunk):
+        found = tokens(chunk)
+        if found[0].kind == "hopper" and found[1].kind == "equals":
+            return "hopper"
+        if found[0].kind in ("hopper", "folder") and found[1].kind != "equals" \
+                and any(t.kind == "word" for t in found):
+            return "globs"
+        return "free"
+
+    first, rest = chunks[0], chunks[1:]
+    order = list(range(len(rest)))
+    random.Random(seed).shuffle(order)
+    moved = [rest[i] for i in order]
+    for group in ("hopper", "globs"):
+        in_order = iter([chunk for chunk in rest if kind(chunk) == group])
+        moved = [next(in_order) if kind(chunk) == group else chunk for chunk in moved]
+    return "\n".join([first, *moved]) + "\n"
+
+
+class MediaTests(unittest.TestCase):
+
+    def test_media_hop_runs_what_the_nas_runs(self):
+        """The test that matters (hop-compiler.md): media.hop compiles to the
+        hoppers of the NAS's media stack. Compared by what each hopper uses,
+        not bytes: the NAS file writes HOPPER_OUTPUT: sorted, the compiler the
+        whole path."""
+        text = compiled((HOP / "media.hop").read_text(), file="media.hop").text
+        nas, made = read_stack(stack_text("nas/media.yaml")), read_stack(text)
+        self.assertEqual([h.name for h in made.hoppers], [h.name for h in nas.hoppers])
+        nas_file, made_file = ComposeFile(stack_text("nas/media.yaml")), ComposeFile(text)
+        for old in nas.hoppers:
+            new = made.hopper(old.name)
+            with self.subTest(old.name):
+                uses, now = old.uses(), new.uses()
+                for setting in uses:
+                    self.assertTrue(blueprint.same_meaning(setting, uses[setting], now.get(setting)),
+                                    f"{setting}: {uses[setting]!r} != {now.get(setting)!r}")
+                self.assertEqual(sorted((m.source, m.target) for m in old.mounts),
+                                 sorted((m.source, m.target) for m in new.mounts))
+                own = {name: value for name, value in nas_file.environment(old.service).items()
+                       if name not in blueprint.SETTINGS}
+                self.assertEqual(own, {name: value for name, value in made_file.environment(new.service).items()
+                                       if name not in blueprint.SETTINGS})
+
+
+class TokenTests(unittest.TestCase):
+
+    def kinds(self, text):
+        return [(t.kind, t.text) for t in tokens(text) if t.kind != "end"]
+
+    def test_operators_variables_and_quoted_words(self):
+        self.assertEqual(self.kinds('$in > #tv 2> $x 2| #anime | #b , <TV> "a b"'), [
+            ("folder", "in"), ("fill", ">"), ("hopper", "tv"), ("aside", "2>"), ("folder", "x"),
+            ("aside_pipe", "2|"), ("hopper", "anime"), ("pipe", "|"), ("hopper", "b"), ("comma", ","),
+            ("variable", "TV"), ("word", "a b")])
+
+    def test_inside_parentheses_only_names_and_words(self):
+        found = [t for t in tokens('@f = @filebot(--filter "minutes >= 3" a,b x>y //nas/share)')
+                 if t.kind == "word"]
+        self.assertEqual([(t.text, t.quoted) for t in found], [
+            ("--filter", False), ("minutes >= 3", True), ("a,b", False), ("x>y", False), ("//nas/share", False)])
+
+    def test_a_field_or_bracket_is_kept_whole(self):
+        found = [t.text for t in tokens("$x = $r(a/{mtime:%Y %m}/{name}) ; #s *.[jJ]pg > $x") if t.kind == "word"]
+        self.assertEqual(found, ["a/{mtime:%Y %m}/{name}", "*.[jJ]pg"])
+
+    def test_comments_are_whole_lines_and_pipes_continue(self):
+        text = "// a note\n$a > #b |\n// between\n  #c\n#c > $d ; #c 2> $e\n"
+        statements = " ".join(t.raw or ";" for t in tokens(text))
+        self.assertEqual(statements, "$a > #b | #c ; #c > $d ; #c 2> $e ;")
+
+    def test_an_attached_open_is_a_binding(self):
+        found = [t for t in tokens("@a = @b(x) ; #h = (@a)") if t.kind == "open"]
+        self.assertEqual([t.attached for t in found], [True, False])
+
+
+class ErrorTests(unittest.TestCase):
+    """Each error message, at its line and column: the list of what the parser
+    and the names refuse."""
+
+    def assertError(self, text, expected):
+        found = errors(text)
+        self.assertTrue(any(expected in e for e in found), f"{expected!r} not in {found}")
+
+    def test_the_file_starts_with_its_stack(self):
+        self.assertError("$a = /x\n", "1:1: a .hop file starts with its stack's name")
+        self.assertError("stack a\nstack b\n", "2:1: a .hop file is one stack")
+        self.assertError("stack Bad!\n", "1:7: the stack's name 'Bad!' must be lower-case")
+
+    def test_tokens(self):
+        self.assertError(HEAD + "#a = (@ *)\n$in > #a\n", "5:7: a sigil is always followed by a name")
+        self.assertError(HEAD + "#a = (@move\n$in > #a\n", "5:6: this ( is never closed")
+        self.assertError(HEAD + "#a = @move)\n", "5:11: a ) with no ( before it")
+        self.assertError(HEAD + '@f = @move("abc)\n', '5:12: this " is never closed')
+        self.assertError(HEAD + "#a = (@move)\n#a < $in\n", "6:4: < starts a stack variable")
+        self.assertError("stack s\n<nope> = /x\n", "2:1: a stack variable is upper case: <NOPE>")
+        self.assertError(HEAD + "#a = (@move)\n$root/x > #a\n", "6:6: a name is letters, digits")
+        self.assertError(HEAD + "#a = (@move)\n$in > #a |\n", "the file ends after |")
+
+    def test_declarations(self):
+        self.assertError(HEAD + "+x = @move(a)\n", "5:6: +x is a step, but @move is a processor")
+        self.assertError(HEAD + "#a = ()\n", "5:6: every hopper names its process")
+        self.assertError(HEAD + "#a = (@move @none)\n", "5:13: a hopper runs one processor, not 2")
+        self.assertError(HEAD + "@f = @move (x)\n", "5:12: no space between a name and its parentheses")
+        self.assertError(HEAD + "#a = (@move) ⋯\n$in > #a\n", "5:14: ⋯ marks what a reading")
+        self.assertError(HEAD + "$in = $root(again)\n", "5:1: $in is declared twice (first: line 3)")
+        self.assertError(HEAD + "@move = move\n", "5:1: @move is declared twice (first: hopper's own)")
+        self.assertError(HEAD + "#Bad = (@move)\n$in > #Bad\n", "5:1: #Bad must be lower-case")
+        self.assertError(HEAD + "#web-ui = (@move)\n$in > #web-ui\n", "already has a service called web-ui")
+
+    def test_names(self):
+        self.assertError(HEAD + "$in > #nope\n", "5:7: #nope is never declared")
+        self.assertError(HEAD + "#a = (@nope)\n$in > #a\n", "5:7: @nope is never declared")
+        self.assertError(HEAD + "#a = (@move +nope)\n$in > #a\n", "5:13: +nope is never declared, and isn't one of hopper's own")
+        self.assertError("stack s\n$a = $b(x)\n$b = $a(y)\n#h = (@move)\n$a > #h\n", "bound from itself")
+        self.assertEqual(len(errors("stack s\n$a = $b(x)\n$b = $a(y)\n#h = (@move)\n$a > #h\n")), 1)
+        self.assertError(HEAD + "@f = nothing\n#a = (@f)\n$in > #a\n",
+                         "5:6: nothing is a short name, and with no <REPO> declared it isn't in the module catalog")
+        with self.assertRaises(HopError) as raised:
+            compile_hop(HEAD + "@f = filebot\n#a = (@f)\n$in > #a\n")
+        self.assertIn("there's no module catalog (--modules)", raised.exception.errors[0].message)
+
+    def test_folders(self):
+        self.assertError(HEAD + "$bad = $root(/abs)\n", "5:14: a folder's argument is relative to $root")
+        self.assertError(HEAD + "$bad = $root(../up)\n", "5:14: a folder's argument is relative")
+        self.assertError("stack s\n$r = /volume2/x/\n", "2:6: no trailing slash: /volume2/x")
+        self.assertError("stack s\n$r = volume2\n", "2:6: a root is an absolute path or a <VARIABLE>")
+        self.assertError(HEAD + "$t = $root(x/{name})\n$u = $t(y)\n", "6:6: $t has fields ({name})")
+        self.assertError(HEAD + "$t = $root(x/{name})\n#a = (@move)\n$t > #a\n",
+                         "7:1: $t has fields ({name}): a hopper watches a folder")
+
+    def test_settings(self):
+        self.assertError(HEAD + "#a = (@move HOPPER_OUTPUT=x)\n$in > #a\n", "HOPPER_OUTPUT is the graph's")
+        self.assertError(HEAD + "#a = (@move HOPPER_GIT_TOKEN=x)\n$in > #a\n", "is a secret")
+        self.assertError(HEAD + "#a = (@move A=1 A=2)\n$in > #a\n", "A is set twice")
+
+    def test_graph_lines(self):
+        self.assertError(HEAD + "hello world\n", "5:1: a line is a keyword")
+        self.assertError(HEAD + "#a = (@move)\n#a\n", "6:1: #a alone says nothing")
+        self.assertError(HEAD + "#a = (@move)\n#b = (@move)\n$in > #a, #b\n", "a folder feeds one hopper")
+        self.assertError(HEAD + "#a = (@move)\n#b = (@move)\n$in > #a > $out > #b\n",
+                         "> puts files in a $folder: a hopper is fed with |")
+        self.assertError(HEAD + "#a = (@move)\n$in > #a *.x 2> $out\n", "6:10: no globs before 2>")
+        self.assertError(HEAD + "#a = (@move)\n#b = (@move)\n$in > #a *.x 2| #b\n", "no globs before 2|")
+        self.assertError(HEAD + "#a = (@move)\n", "#a is never in the graph")
+
+    def test_what_a_hopper_has_one_of(self):
+        self.assertError(HEAD + "#a = (@move)\n$in > #a\n$out > #a\n", "#a watches $in (line 6) and $out")
+        self.assertError(HEAD + "#a = (@move)\n$in > #a > $out\n#a > $in\n", "#a fills $out (line 6) and $in")
+        self.assertError(HEAD + "#a = (@move)\n#b = (@move)\n#c = (@move)\n$in > #a | #c\n$out > #b | #c\n",
+                         "9:13: #c is fed already, by #a (line 8): a merge needs a named folder")
+        self.assertError(HEAD + "#a = (@move)\n#b = (@move)\n$in > #a > $out\n#a | #b\n",
+                         "#a has one output: it already fills $out")
+        self.assertError(HEAD + "#a = (@move)\n$in > #a | #a\n", "can't feed itself")
+
+    def test_the_rules_of_2_pipe(self):
+        self.assertError(HEAD + "#a = (@move)\n#b = (@move)\n$in > #a 2| #b > $out\n",
+                         "#b takes #a's leftovers through 2|, so it sets aside somewhere of its own")
+        self.assertError(HEAD + "#a = (@move)\n#b = (@move)\n$in > #a 2> $out 2| #b 2> $out\n",
+                         "a hopper with 2| has no 2> of its own")
+
+    def test_a_required_variable_needs_a_value(self):
+        self.assertError("stack s\n<NOPE>\n$r = <NOPE>\n$in = $r(in)\n#a = (@move)\n$in > #a\n",
+                         "2:None: <NOPE> is required, and stack.env gives it no value")
+
+
+class ProblemTests(unittest.TestCase):
+    """What compiles but is wrong (problems), and what's worth saying (warnings, notes)."""
+
+    def test_a_glob_line_outside_its_hoppers_output(self):
+        text = HEAD + "$shots = $root(shots)\n#split = (@move)\n#pdfs = (@move)\n" \
+                      "$in > #split\n#split *.pdf | #pdfs > $out\n#split Screenshot* > $shots\n"
+        found = said(text, "problem")
+        self.assertEqual(len(found), 1)
+        self.assertIn("10: #split's rule for Screenshot* goes to $shots, outside its output, where its | "
+                      "branches are: nothing reaches $shots", found[0])
+        self.assertNotIn("Screenshot", compiled(text).stack.hopper("split").process)
+
+    def test_fields_and_globs_are_moves(self):
+        text = HEAD + "$dated = $root(d/{mtime:%Y}/{name})\n@f = filebot\n#a = (@f)\n" \
+                      "$in > #a > $dated\n#a *.x > $out\n"
+        found = said(text, "problem")
+        self.assertTrue(any("$dated has fields ({mtime:%Y}/{name}), which only @move fills" in f for f in found))
+        self.assertTrue(any("#a runs @f, not @move: glob lines are move's rules" in f for f in found))
+
+    def test_hopper_yards_problems_are_cited_in_hops_words(self):
+        text = HEAD + "$y = /volume2/y\n$yo = $y(o)\n#a = (@move)\n#b = (@move)\n$in > #a | #b > $yo\n"
+        self.assertEqual(said(text, "problem"),
+                         ["9: b's folders span shares (x, y): files move by rename, which can't cross shares"])
+        text = HEAD + "#a = (@move)\n#b = (@move)\n$in > #a\n$in > #b\n"
+        self.assertEqual(said(text, "problem"), ["7: a and b all watch $in: only one hopper may watch a "
+                                                 "folder (a splitter can fan it out)"])
+
+    def test_overlapping_globs_are_a_warning(self):
+        text = HEAD + "$a = $out(a)\n$b = $out(b)\n#s = (@move)\n$in > #s > $out\n" \
+                      "#s * > $a\n#s *.jpg > $b\n"
+        self.assertEqual(said(text, "warning"),
+                         ["10: #s's *.jpg can't match anything: * on line 9 takes those files first "
+                          "(the first match wins)"])
+
+    def test_an_unpinned_processor_is_a_warning_once(self):
+        text = HEAD + "@f = filebot\n@g = @f(x)\n#a = (@f)\n#b = (@g)\n$in > #a | #b\n"
+        self.assertEqual(said(text, "warning"), ["5: @f isn't pinned: its hoppers run whatever its "
+                                                 "default branch holds when they start (pin it with :tag)"])
+        self.assertEqual(said(text.replace("filebot", "filebot:v1"), "warning"), [])
+
+    def test_taking_from_a_set_aside_folder_is_a_note(self):
+        found = said((HOP / "tv.hop").read_text(), "note")
+        self.assertEqual(len(found), 1)
+        self.assertTrue(found[0].startswith("28: #anime watches $retry, where #tv sets aside"))
+
+    def test_a_missing_env_file_is_a_warning(self):
+        with tempfile.TemporaryDirectory() as folder:
+            done = compiled(HEAD + "#a = (@move)\n$in > #a\n", Path(folder))
+        self.assertEqual([m.message.split(":")[0] for m in done.mistakes], ["stack.env isn't there yet"])
+
+
+class PrintingTests(unittest.TestCase):
+    """The printer: a stack as .hop, which compiles back to the same file."""
+
+    def test_every_example_prints_as_hop_that_compiles_to_the_same_file(self):
+        for hop in examples():
+            with self.subTest(hop.name):
+                first = compiled(hop.read_text(), file=hop.name)
+                printed = print_hop(read_stack(first.text), hop.with_suffix(".yaml").name,
+                                    ComposeFile(first.text), env="stack.env")
+                again = compiled(printed, file=hop.name)
+                self.assertEqual(again.text.splitlines()[1:], first.text.splitlines()[1:], printed)
+                self.assertNotIn("not said in hop", printed)
+
+    def test_moves_own_globs_stay_its_arguments(self):
+        """A last rule with no destination (`move *`) prints as @move(*), not as a glob
+        line, which would compile to `* {parent}/{name}`."""
+        for text in (HEAD + "#a = (@move(*))\n$in > #a > $out\n",
+                     HEAD + "$keep = $out(keep)\n#a = (@move(*.txt *.md))\n$in > #a > $out\n#a *.jpg > $keep\n"):
+            with self.subTest(text.splitlines()[-1]):
+                first = compiled(text)
+                printed = print_hop(read_stack(first.text), "s.yaml", ComposeFile(first.text))
+                self.assertEqual(compiled(printed).text.splitlines()[1:], first.text.splitlines()[1:], printed)
+        self.assertIn("#a = (@move(*.txt *.md))", printed)
+        self.assertIn("#a *.jpg > $x_out_keep", printed)
+
+    def test_names_are_made_the_same_way_every_time(self):
+        text = stack_text("nas/media.yaml")
+        printed = print_hop(read_stack(text), "media.yaml", ComposeFile(text))
+        self.assertEqual(printed, print_hop(read_stack(text), "media.yaml", ComposeFile(text)))
+        self.assertIn("$movies_download = $movies(_download)", printed)
+        self.assertIn("+calibre_add = http://gitea.home.lan/hopper-postprocessor/calibre-add.git", printed)
+        self.assertIn('#movies = (@filebot(TheMovieDB "{ny} {vf}" --file-filter "f.video && minutes >= 3" '
+                      "-non-strict) +cleanup +notify +jellyfin CLEANUP_PATTERNS=", printed)
+        self.assertIn("$movies_download > #movies > $movies_sorted 2> $movies_unsorted", printed)
+
+    def test_what_hop_cant_say_is_named(self):
+        text = stack_text("made/fanin.yaml")
+        printed = print_hop(read_stack(text), "fanin.yaml", ComposeFile(text))
+        self.assertIn("// not said in hop", printed)
+        self.assertIn("into/movies several hoppers fill", printed)
+        self.assertNotIn(".hopperyard", printed.split("// not said")[0])
+
+
+class WritingTests(unittest.TestCase):
+
+    def test_an_argument_reaches_hopper_as_written(self):
+        """Four layers of quoting: .hop's, hopper's split, YAML, compose's $."""
+        text = HEAD + "@m = /modules/m\n+stash = /steps/stash.py\n" \
+                      "#a = (@m(\"it's $5 {n}\" plain) EXTRA=\"a $b\" +stash(\"x y\"))\n$in > #a\n"
+        environment = ComposeFile(compiled(text).text).environment("a")
+        as_compose_gives = {name: value.replace("$$", "$") for name, value in environment.items()}
+        self.assertEqual(contract.read_process(as_compose_gives["HOPPER_PROCESS"]).words,
+                         ["/modules/m", "it's $5 {n}", "plain"])
+        self.assertEqual([step.words for step in contract.read_postprocess(as_compose_gives["HOPPER_POSTPROCESS"])],
+                         [["/steps/stash.py", "x y"]])
+        self.assertEqual(as_compose_gives["EXTRA"], "a $b")
+
+    def test_processors_from_repo_from_a_url_and_from_a_folder(self):
+        text = HEAD + "<REPO> = https://gitea.home.lan\n@f = filebot:v1.0\n" \
+                      "@u = https://example.org/x.git@v2\n@m = /volume1/docker/hopper/dev/m\n" \
+                      "+p = print:v1\n#a = (@f +p)\n#b = (@u)\n#c = (@m)\n$in > #a | #b | #c\n"
+        stack = compiled(text).stack
+        self.assertEqual(stack.hopper("a").process,
+                         "${REPO:-https://gitea.home.lan}/hopper-processor/filebot.git@v1.0")
+        self.assertEqual(stack.hopper("a").postprocess,
+                         "${REPO:-https://gitea.home.lan}/hopper-postprocessor/print.git@v1")
+        self.assertEqual((stack.hopper("b").process, stack.hopper("b").runs), ("https://example.org/x.git@v2", "repo"))
+        c = stack.hopper("c")
+        self.assertEqual((c.process, c.runs), ("/volume1/docker/hopper/dev/m", "folder"))
+        self.assertIn(Mount("/volume1/docker/hopper/dev/m", "/volume1/docker/hopper/dev/m"), c.mounts)
+        self.assertNotIn("/volume1/docker/hopper/dev/m", [str(share.path) for share in c.shares])
+        self.assertIn("is an absolute path", errors(HEAD + "@m = ./m\n#a = (@m)\n$in > #a\n")[0])
+
+    def test_code_inside_a_mounted_share_needs_no_mount_of_its_own(self):
+        text = HEAD + "+stash = /volume2/x/_steps/stash.py\n#a = (@move(*) +stash(/data))\n$in > #a > $out\n"
+        mounts = compiled(text).stack.hopper("a").mounts
+        self.assertIn(Mount("/volume2/x", "/volume2/x"), mounts)
+        self.assertNotIn(Mount("/volume2/x/_steps/stash.py", "/volume2/x/_steps/stash.py"), mounts)
+
+    def test_bindings_add_their_arguments_in_order(self):
+        text = HEAD + "@f = filebot:v1\n@g = @f(A \"b c\")\n+j = +cleanup(*.nfo)\n" \
+                      "#a = (@g(-x) +j(*.srt) +notify)\n$in > #a\n"
+        hopper = compiled(text).stack.hopper("a")
+        self.assertEqual(hopper.arguments, ["A", "b c", "-x"])
+        self.assertEqual(hopper.steps, [["cleanup", "*.nfo", "*.srt"], ["notify"]])
+
+    def test_a_hopper_defined_where_its_first_used(self):
+        text = HEAD + "$in > #date(@move(*.jpg {stem}_{mtime}{suffix}) +delete) > $out\n"
+        hopper = compiled(text).stack.hopper("date")
+        self.assertEqual(hopper.words, ["move", "*.jpg", "{stem}_{mtime}{suffix}"])
+        self.assertEqual(hopper.steps, [["delete"]])
+
+    def test_the_web_ui_takes_the_next_free_port(self):
+        texts = [stack_text("hop/pdf.yaml"), stack_text("hop/tv.yaml").replace('"8380:8380"', '"8381:8380"')]
+        self.assertEqual(next_web_port(texts), 8382)
+        self.assertEqual(next_web_port([]), 8380)
+
+
+class AsidePipeTests(unittest.TestCase):
+    """2| as hopper-yard builds it: edits.connect_aside, and the one case of
+    setting aside into the yard that checks.namespaces allows."""
+
+    def test_connect_aside(self):
+        stack = edits.new_stack("tv", "tv.yaml")
+        edits.add_hopper(stack, "tv", "/volume2/tv", input="/volume2/tv/_download", output="/volume2/tv/sorted")
+        edits.add_hopper(stack, "anime", "/volume2/tv", output="/volume2/tv/sorted",
+                         unprocessed="/volume2/tv/_unsorted")
+        self.assertEqual(edits.connect_aside(stack, "tv", "anime"),
+                         "anime deletes what it takes from aside/anime")
+        tv, anime = stack.hopper("tv"), stack.hopper("anime")
+        self.assertEqual(tv.unprocessed, "/volume2/tv/.hopperyard/tv/aside/anime")
+        self.assertEqual(anime.input, tv.unprocessed)
+        self.assertEqual(anime.workspace, "/volume2/tv/.hopper/anime")
+        self.assertEqual(checks.check_stack(read_stack(write_stack(stack))), [])
+
+    def test_setting_aside_into_any_other_chain_folder_is_still_a_problem(self):
+        stack = read_stack(stack_text("hop/tv-aside.yaml"))
+        stack.hopper("tv").unprocessed = "${TV:-/volume2/tv}/.hopperyard/tv-aside/pass/x"
+        self.assertTrue(any("sets files aside inside .hopperyard" in p.message for p in checks.check_stack(stack)))
+
+
+class CommandTests(unittest.TestCase):
+    """hopper-yard new FILE.hop."""
+
+    def setUp(self):
+        self.folder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.folder)
+        shutil.copy(HOP / "stack.env", self.folder)
+        (self.folder / "little.hop").write_text("stack little\n<REPO> = https://github.com/yeroc03\n"
+                                                "@f = f:v1\n$r = /volume2/r\n$in = $r(_in)\n"
+                                                "#a = (@f)\n$in > #a\n")
+
+    def new(self, *arguments):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            status = main(["new", *arguments])
+        return status, out.getvalue(), err.getvalue()
+
+    def test_it_writes_the_file_beside_and_commits_both(self):
+        if shutil.which("git") is None:
+            self.skipTest("git isn't installed")
+        subprocess.run(["git", "init", "-q", str(self.folder)], check=True)
+        status, out, err = self.new(str(self.folder / "little.hop"))
+        self.assertEqual(status, 0, err)
+        self.assertIn("wrote", out)
+        self.assertTrue((self.folder / "little.yaml").read_text().startswith("# written by hopper-yard from little.hop"))
+        committed = subprocess.run(["git", "-C", str(self.folder), "show", "--name-only", "--format=%s", "HEAD"],
+                                   capture_output=True, text=True).stdout.split()
+        self.assertEqual(committed[:6], ["little:", "a", "new", "stack,", "from", "little.hop"])
+        self.assertEqual(sorted(committed[6:]), ["little.hop", "little.yaml"])
+
+    def test_it_refuses_a_file_thats_there_and_print_touches_nothing(self):
+        self.new(str(self.folder / "little.hop"))
+        before = (self.folder / "little.yaml").read_text()
+        status, out, err = self.new(str(self.folder / "little.hop"))
+        self.assertEqual(status, 2)
+        self.assertIn("little.yaml is there already", err)
+        status, out, err = self.new("--print", str(self.folder / "little.hop"))
+        self.assertEqual((status, out), (0, before))
+
+    def test_errors_say_where_and_write_nothing(self):
+        (self.folder / "bad.hop").write_text("stack bad\n$in > #nope\n")
+        status, out, err = self.new(str(self.folder / "bad.hop"))
+        self.assertEqual(status, 2)
+        self.assertIn("bad.hop:2:7: error: #nope is never declared", err)
+        self.assertFalse((self.folder / "bad.yaml").exists())
+
+    def test_problems_are_written_and_not_deployed(self):
+        (self.folder / "two.hop").write_text("stack two\n$r = /volume2/r\n$in = $r(_in)\n"
+                                             "#a = (@move)\n#b = (@move)\n$in > #a\n$in > #b\n")
+        status, out, err = self.new("--deploy", str(self.folder / "two.hop"))
+        self.assertEqual(status, 1)
+        self.assertIn("two.hop:6: problem: a and b all watch $in", err)
+        self.assertIn("not deployed: Deploy refuses a stack with problems", err)
+        self.assertTrue((self.folder / "two.yaml").exists())
+
+    def test_deploy_runs_the_file_just_written(self):
+        """Through the stand-in docker (tests/bin/docker), with a share that's there."""
+        if shutil.which("docker") is None:
+            self.skipTest("docker compose isn't installed")
+        share = self.folder / "share"
+        (share / "_in").mkdir(parents=True)
+        (self.folder / "stack.env").write_text(f"PUID=1026\nPGID=100\nSHARE={share}\n")
+        (self.folder / "little.hop").write_text("stack little\n<SHARE>\n$r = <SHARE>\n$in = $r(_in)\n"
+                                                "#a = (@move)\n$in > #a\n")
+        environment = {"FAKE_DOCKER_WORLD": str(self.folder / "world.json"), "REAL_DOCKER": shutil.which("docker")}
+        for name, value in environment.items():
+            self.addCleanup(os.environ.pop, name, None)
+            os.environ[name] = value
+        self.addCleanup(setattr, docker, "DOCKER", docker.DOCKER)
+        docker.DOCKER = str(FAKE_DOCKER)
+        status, out, err = self.new("--deploy", "--hoppers", str(self.folder / "hoppers"),
+                                    str(self.folder / "little.hop"))
+        self.assertEqual(status, 0, err)
+        self.assertIn("deploy: deployed: created a, web-ui", out)
+
+
+class WrittenFilesTests(unittest.TestCase):
+
+    def test_the_files_name_their_source_on_their_first_line(self):
+        for hop in examples():
+            first = hop.with_suffix(".yaml").read_text().splitlines()[0]
+            self.assertTrue(re.fullmatch(rf"# written by hopper-yard from {re.escape(hop.name)}: .*", first), first)
+
+
+if __name__ == "__main__":
+    unittest.main()
