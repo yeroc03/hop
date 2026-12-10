@@ -1,0 +1,37 @@
+// The media stack as tests/stacks/nas/media.yaml has it (hop.md's "the real
+// stack", at the version in the tests): four lanes, no chains.
+stack media
+env   stack.env
+
+// ── modules ─────────────────────────────
+@filebot = filebot
+@ebook   = ebook
+@beets   = beets
+
+@filebot_tmdb = @filebot(TheMovieDB "{ny} {vf}" --file-filter "f.video && minutes >= 3")
+@filebot_tvdb = @filebot(TheTVDB "{n}/{n} - {s00e00} - {t}" --file-filter "f.video && minutes >= 3")
+
+// ── folders ─────────────────────────────
+$movies = /volume2/movies
+$movies_in = $movies(_download);  $movies_out = $movies(sorted);  $movies_rej = $movies(_unsorted)
+$tv = /volume2/tv
+$tv_in     = $tv(_download);      $tv_out     = $tv(sorted);      $tv_rej     = $tv(_unsorted)
+$books = /volume2/books
+$books_in  = $books(_download);   $books_out  = $books(sorted);   $books_rej  = $books(_unsorted)
+$music = /volume2/music
+$music_in  = $music(_download);   $music_out  = $music(sorted);   $music_rej  = $music(_unsorted)
+
+// ── hoppers ─────────────────────────────
+#books  = (@ebook HOPPER_MAX_FILES=25 +cleanup +calibre-add +gotify)
+#movies = (@filebot_tmdb(-non-strict) +cleanup +gotify +jellyfin
+           CLEANUP_PATTERNS="*.nfo *.sfv *.srr *.url *.lnk *.exe *.md5 *.par2 Thumbs.db .DS_Store *.txt *.jpg *.jpeg *.png *.srt *.sub *.idx *sample.* *sample/** *trailer.* *trailer/**")
+#music  = (@beets +cleanup +gotify
+           CLEANUP_PATTERNS="*.jpg *.jpeg *.m3u *.log *.cue *.m3u8 *.txt *.nfo Thumbs.db .DS_Store *sample.*")
+#tv     = (@filebot_tvdb +cleanup +gotify +jellyfin
+           CLEANUP_PATTERNS="*.nfo *.sfv *.srr *.url *.lnk *.exe *.md5 *.par2 Thumbs.db .DS_Store *.txt *.jpg *.jpeg *.png *.srt *.sub *.idx *sample.* *sample/** *trailer.* *trailer/**")
+
+// ── graph ───────────────────────────────
+$movies_in > #movies > $movies_out 2> $movies_rej
+$tv_in     > #tv     > $tv_out     2> $tv_rej
+$books_in  > #books  > $books_out  2> $books_rej
+$music_in  > #music  > $music_out  2> $music_rej

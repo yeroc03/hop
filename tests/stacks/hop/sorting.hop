@@ -1,0 +1,30 @@
+// Sorting into folders (a fan in one hopper) and splitting to hoppers
+// through a named output (hop.md's glob lines).
+stack sorting
+env stack.env
+
+<INBOX>
+
+$inbox     = <INBOX>
+$in        = $inbox(_download)
+$sorted    = $inbox(sorted)
+$images    = $sorted(images/{mtime:%Y/%m}/{name})
+$text      = $sorted(text)
+$staged    = $inbox(_staged)
+$split_out = $inbox(_split)
+$shots_in  = $split_out(shots)
+$shots     = $inbox(screenshots/{mtime:%Y}/{name})
+
+#sort  = (@move)
+#split = (@move)
+#shots = (@move +delete)
+
+$in   > #sort > $sorted
+// move rule: *.jpg *.heic images/{mtime:%Y/%m}/{name}
+#sort *.jpg *.heic > $images
+// move rule: *.txt *.md text/{parent}/{name}
+#sort *.txt *.md   > $text
+
+$staged > #split > $split_out
+#split Screenshot* > $shots_in
+$shots_in > #shots > $shots

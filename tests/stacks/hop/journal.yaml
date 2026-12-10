@@ -1,0 +1,34 @@
+# written by hopper-yard from journal.hop: from here on, this file is the stack
+name: journal
+
+services:
+  web-ui:
+    image: hopper-web:latest
+    container_name: hopper-journal-web-ui
+    restart: unless-stopped        # no init: it handles docker stop itself
+    command: ["--root", "/volume1/docker/hopper/journal"]
+    env_file: stack.env            # it only reads PUID, PGID and TZ
+    ports: ["8380:8380"]
+    volumes:
+      - /volume1/docker/hopper/journal:/volume1/docker/hopper/journal      # finds <hopper>/data/hopper.db inside
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    cap_add: [SETUID, SETGID]      # to become PUID:PGID, then never again
+    security_opt: ["no-new-privileges:true"]
+  copy:
+    image: hopper:latest
+    container_name: hopper-journal-copy
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 30s
+    env_file:
+      stack.env
+    environment:
+      HOPPER_NAME: copy
+      HOPPER_INPUT: ${INBOX:?}/_download
+      HOPPER_PROCESS: move
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /volume1/docker/hopper/journal/copy/data:/data
+      - ${INBOX:?}:${INBOX:?}

@@ -1,0 +1,216 @@
+"""Stage 5: the facts replayed as board actions, into a Stack.
+
+Board actions are gestures (connect looks at the stack to decide whether a
+pipe is in series, a fan-out or a fan-in), while facts have no order. So the
+facts are replayed in fixed phases, never in the order of their lines, and a
+file whose lines are shuffled builds the same stack:
+
+    1  new_stack, then add_hopper for each hopper, in the order they're
+       declared: its share from its input's lineage, its module and steps
+    2  the folders the graph names: input, output, unprocessed, set directly
+    3  pipes, by feeder: one plain | connects in series, globs or several
+       takers fan out; 2| is connect_aside
+    4  move's rules, from the glob lines and | branches, replacing the
+       placeholders fan_out wrote (branch_rules)
+    5  a hopper's own settings (FILEBOT_IDS=...), which Hopper has no field
+       for: kept apart here, set on the service once its text is written
+
+Each action runs on behalf of one fact, so an EditError becomes an error at
+that fact's line. What the board's actions derive (chain folders, delete on a
+hopper fed from one, a workspace outside the yard) is theirs, never made here.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+from .. import blueprint, edits
+from ..edits import EditError
+from ..model import Mount, Stack
+from ..templates import DEFAULT_SETUP, Setup
+from .facts import Facts, Plan
+from .mistakes import HopError, Mistake
+from .names import Folder, Module, Names
+
+
+@dataclass
+class Built:
+    stack: Stack
+    settings: dict[str, dict[str, str]]         # each hopper's own settings, phase 5
+    mistakes: list[Mistake] = field(default_factory=list)
+
+
+def for_compose(text: str) -> str:
+    """A value with every $ doubled, so compose passes it on as written: the
+    last thing done to an argument, after it's quoted for hopper."""
+    return text.replace("$", "$$")
+
+
+def command(words: list[str]) -> str:
+    """Words as one of hopper's command lines, quoted only where its split needs it."""
+    return " ".join(blueprint.quote(word) for word in words)
+
+
+def steps_setting(steps: list[list[str]]) -> str | None:
+    """HOPPER_POSTPROCESS for these steps: one a line, as the owner writes them;
+    unset when there are none (hopper then runs what's in /postprocess)."""
+    if not steps:
+        return None
+    return for_compose(";\n".join(command(words) for words in steps))
+
+
+def build(names: Names, facts: Facts, file: str, setup: Setup = DEFAULT_SETUP) -> Built:
+    return Builder(names, facts, file, setup).run()
+
+
+class Builder:
+    def __init__(self, names: Names, facts: Facts, file: str, setup: Setup):
+        self.names = names
+        self.facts = facts
+        self.file = file
+        self.setup = setup
+        self.mistakes: list[Mistake] = []
+
+    def fail(self, message: str, line: int | None, column: int | None = None) -> HopError:
+        return HopError([Mistake("error", message, line, column)])
+
+    def problem(self, message: str, line: int | None) -> None:
+        self.mistakes.append(Mistake("problem", message, line))
+
+    def run(self) -> Built:
+        try:
+            self.stack = edits.new_stack(self.names.stack, self.file, self.setup)
+        except EditError as error:
+            raise self.fail(str(error), 1) from None
+        plans = list(self.facts.plans.values())
+        for plan in plans:
+            self.add(plan)
+        for plan in plans:
+            self.folders(plan)
+        for plan in plans:
+            self.pipes(plan)
+        for plan in plans:
+            self.rules(plan)
+        settings = {plan.name: dict(plan.hopper.settings) for plan in plans if plan.hopper.settings}
+        return Built(self.stack, settings, self.mistakes)
+
+    # -- phase 1: the hoppers ------------------------------------------------------------------
+
+    def add(self, plan: Plan) -> None:
+        hopper = plan.hopper
+        share = self.share(plan, set())
+        if share is None:
+            raise self.fail(f"#{hopper.name} works in no share: none of its folders, nor its feeders', "
+                            "is named. Give the first hopper an input ($folder > #hopper)",
+                            hopper.line, hopper.column)
+        process, repo = self.module(hopper.module)
+        try:
+            made = edits.add_hopper(self.stack, hopper.name, share, process=process, process_repo=repo,
+                                    postprocess=steps_setting(hopper.steps), setup=self.setup)
+        except EditError as error:
+            raise self.fail(str(error), hopper.line, hopper.column) from None
+        if hopper.module.kind == "folder":
+            made.mounts.append(Mount(hopper.module.source, blueprint.PROCESS_DIR))
+        for folder in self.folders_of(plan):
+            if not any(mount.source == folder.root and mount.target == folder.root for mount in made.mounts):
+                made.mounts.append(Mount(folder.root, folder.root))     # checks.one_share says so
+
+    def share(self, plan: Plan, seen: set[str]) -> str | None:
+        """The share a hopper works in: its input's root, else its feeder's, else
+        the root of any folder it names."""
+        if plan.input is not None:
+            return plan.input.root
+        if plan.fed_by is not None and plan.fed_by.feeder not in seen:
+            seen.add(plan.name)
+            return self.share(self.facts.plans[plan.fed_by.feeder], seen)
+        folders = self.folders_of(plan)
+        return folders[0].root if folders else None
+
+    def folders_of(self, plan: Plan) -> list[Folder]:
+        found = [plan.input, plan.output, plan.aside] + [rule.folder for rule in plan.rules]
+        return [folder for folder in found if folder is not None]
+
+    def module(self, module: Module) -> tuple[str, str | None]:
+        """HOPPER_PROCESS and HOPPER_PROCESS_REPO for a module."""
+        if module.kind == "move":
+            return "move", None                 # phase 4 writes its rules
+        if module.kind == "none":
+            return for_compose(command(["none", *module.arguments])), None
+        process = for_compose(command([".", *module.arguments]))
+        return process, (module.source if module.kind == "repo" else None)
+
+    # -- phase 2: the folders the graph names ---------------------------------------------------
+
+    def folders(self, plan: Plan) -> None:
+        hopper = self.stack.hopper(plan.name)
+        if plan.input is not None:
+            hopper.input = plan.input.path
+        if plan.output is not None:
+            hopper.output = plan.output.path
+        if plan.aside is not None:
+            hopper.unprocessed = plan.aside.path
+
+    # -- phase 3: pipes -------------------------------------------------------------------------
+
+    def pipes(self, plan: Plan) -> None:
+        try:
+            if plan.aside_pipe is not None:
+                edits.connect_aside(self.stack, plan.name, plan.aside_pipe.taker)
+            pipes = plan.pipes
+            if len(pipes) == 1 and not pipes[0].globs:
+                edits.connect(self.stack, plan.name, pipes[0].taker)
+            else:
+                order = list(self.facts.plans)
+                for pipe in sorted(pipes, key=lambda pipe: order.index(pipe.taker)):
+                    edits.fan_out(self.stack, plan.name, pipe.taker)
+        except EditError as error:
+            line = (plan.aside_pipe or plan.pipes[0]).line
+            raise self.fail(f"hopper-yard can't join #{plan.name} to what it feeds: {error}", line) from None
+
+    # -- phase 4: move's rules ------------------------------------------------------------------
+
+    def rules(self, plan: Plan) -> None:
+        hopper = self.stack.hopper(plan.name)
+        module = plan.hopper.module
+        output = plan.output
+        if module.kind != "move":
+            if plan.rules:
+                self.problem(f"#{plan.name} runs @{module.name}, not @move: glob lines are move's rules, "
+                             f"so its globs ({' '.join(plan.rules[0].globs)}) do nothing; its module "
+                             "decides what goes where", plan.rules[0].line)
+            if output is not None and output.template is not None:
+                self.problem(f"${output.name} has fields ({output.template}), which only @move fills: "
+                             f"#{plan.name} runs @{module.name}", plan.said_at.get("output"))
+            return
+        rules: list[blueprint.Rule] = []
+        for rule in plan.rules:
+            destination = self.destination(plan, rule)
+            if destination is not None:
+                rules.append(blueprint.Rule(rule.globs, destination))
+        rules += blueprint.move_rules(module.arguments)
+        if output is not None and output.template is not None:
+            rules.append(blueprint.Rule([], output.template))
+        hopper.process = for_compose(blueprint.write_move("move", rules))
+
+    def destination(self, plan: Plan, rule) -> str | None:
+        """Where a glob line sends its files, inside the hopper's output; None
+        (and a problem) when the folder isn't inside it."""
+        hopper = self.stack.hopper(plan.name)
+        if rule.taker is not None:
+            branch = self.stack.hopper(rule.taker).input_folder.relative_to(hopper.output_folder)
+            return f"{branch}/{blueprint.DEFAULT_TEMPLATE}"
+        folder, output = rule.folder, plan.output
+        if output is None or not output.holds(folder):
+            if plan.pipes:
+                where = "its output, where its | branches are"
+            elif output is None:
+                where = "its output (unwritten: hopper's processed, beside its input)"
+            else:
+                where = f"its output ${output.name}"
+            self.problem(f"#{plan.name}'s rule for {' '.join(rule.globs)} goes to ${folder.name}, outside "
+                         f"{where}: nothing reaches ${folder.name}, and those files are set aside. "
+                         f"Give that branch a hopper (#{plan.name} {' '.join(rule.globs)} | #x > "
+                         f"${folder.name}), or name #{plan.name}'s output with ${folder.name} inside it",
+                         rule.line)
+            return None
+        inside = folder.inside(output)
+        return "/".join([*inside, folder.template or blueprint.DEFAULT_TEMPLATE])

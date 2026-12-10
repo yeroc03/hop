@@ -23,6 +23,7 @@ from pathlib import PurePosixPath
 from . import blueprint
 
 YARD_FOLDER = ".hopperyard"     # in each share: the chain folders between hoppers, by stack
+ASIDE = "aside"                 # .hopperyard/<stack>/aside/<watcher>: one hopper's leftovers, another's input
 
 
 @dataclass
@@ -230,6 +231,17 @@ class Folder:
         if filled:
             return "sink"
         return "orphan"
+
+
+def is_aside_pipe(path: PurePosixPath) -> bool:
+    """A chain folder one hopper sets aside into and another watches
+    (.hopperyard/<stack>/aside/<watcher>, .hop's 2|): the one case of setting
+    aside into the yard."""
+    parts = path.parts
+    if YARD_FOLDER not in parts:
+        return False
+    after = parts[parts.index(YARD_FOLDER) + 1:]
+    return len(after) == 3 and after[1] == ASIDE
 
 
 @dataclass

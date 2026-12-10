@@ -1,0 +1,45 @@
+// The family photos stack (contrived, every rule at once).
+stack family
+env   stack.env
+
+<PHOTOS> = /volume2/photos
+
+@czkawka = czkawka:v0.4
+@ffmpeg  = ffmpeg:v1.0
+@hevc    = @ffmpeg(-c:v libx265 -crf 24 -c:a aac)
+
++phone_junk = +cleanup(*.aae *.thm .DS_Store Thumbs.db)
+
+$photos  = <PHOTOS>
+$phones  = $photos(_phones)
+$camera  = $photos(_camera)
+$staged  = $photos(_staged)
+$to_date = $photos(_to_date)
+$library = $photos(library/{mtime:%Y/%m}/{name})
+$shots   = $photos(screenshots/{mtime:%Y}/{name})
+$raw     = $photos(raw/{mtime:%Y/%m}/{name})
+$rejects = $photos(_unsorted)
+
+// no delete: Syncthing owns _phones
+#phones = (@move +phone_junk)
+// the card dump empties itself
+#camera = (@move +delete)
+#split  = (@move +delete)
+#shots  = (@move)
+#raw    = (@move)
+#dedupe = (@czkawka)
+#encode = (@hevc FFMPEG_CPUS=2)
+#date   = (@move +delete +notify)
+
+default 2> $rejects
+
+$phones > #phones > $staged
+$camera > #camera > $staged
+$staged > #split
+
+#split Screenshot*         | #shots  > $shots
+#split *.cr3 *.dng         | #raw    > $raw
+#split *.jpg *.jpeg *.heic | #dedupe > $to_date
+#split *.mov *.mp4         | #encode > $to_date
+
+$to_date > #date > $library

@@ -1,0 +1,29 @@
+// tv.hop with a router: a move hopper sends the videos on to anime and
+// everything else, tv's notes included, into _unsorted as they arrived.
+stack tv-router
+env stack.env
+
+<TV> = /volume2/tv
+
+$share    = <TV>
+$input    = $share(_download)
+$output   = $share(sorted)
+$unsorted = $share(_unsorted)
+$retry    = $share(_retry)
+$to_anime = $unsorted(.anime)
+
+@filebot       = filebot
+@filebot_tv    = @filebot(TheTVDB "{ny}/{n} - {s00e00} - {t}")
+@filebot_anime = @filebot(AniDB "{ny}/{n} - {e} - {t}" --lang en)
+
+#tv      = (@filebot_tv +cleanup +jellyfin +notify)
+#retries = (@move +delete)
+#anime   = (@filebot_anime +delete +jellyfin +notify)
+
+default 2> $unsorted
+
+$input    > #tv      > $output 2> $retry
+$retry    > #retries > $unsorted
+#retries *.mkv *.mp4 > $to_anime
+#retries *           > $unsorted
+$to_anime > #anime   > $output

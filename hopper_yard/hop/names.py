@@ -1,0 +1,349 @@
+"""Stage 3: every name looked up.
+
+Four namespaces, one per sigil (#movies and $movies are two things), and the
+stack variables. Declarations come in any order, so every name is collected
+first and resolved after, following bindings to what they're made from:
+
+    @filebot_tmdb(-non-strict)   a repository, with every binding's arguments added
+    $movies_in                   its root ($movies, a share) and the folders inside it
+    +video_junk                  cleanup, with its globs
+
+A folder's place comes from its lineage, never from comparing strings: two
+folders are inside one another when they share a root and one's parts start
+the other's.
+
+hopper's own modules, @move and @none, are declared before the file starts.
+A step that's never declared is one of hopper's own (+delete, +cleanup,
++notify) or its module's (+jellyfin): its name is passed on as it is.
+
+Short module names are looked up here too: in <REPO> when the file declares
+it, else in hopper-yard's module catalog (find_module).
+"""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from typing import Callable
+
+from .. import blueprint
+from ..compose import project_name_problem
+from .mistakes import HopError, Mistake, error_at
+from .parse import Assembly, Call, Declaration, Program
+from .tokens import Token
+
+BUILT_IN_MODULES = ("move", "none")
+SHORT_NAME = re.compile(r"(?P<name>[A-Za-z0-9._-]+)(:(?P<tag>[A-Za-z0-9._+-]+))?")
+REPO = "REPO"                   # the stack variable short module names resolve in
+
+
+@dataclass
+class Variable:
+    name: str
+    default: str | None         # None: required
+    line: int
+
+    @property
+    def spelled(self) -> str:
+        """As compose reads it: ${MOVIES:-/volume2/movies}, or ${INBOX:?} when required."""
+        if self.default is None:
+            return f"${{{self.name}:?}}"
+        return f"${{{self.name}:-{self.default}}}"
+
+
+@dataclass
+class Folder:
+    name: str
+    root: str                   # its share as compose spells it: /volume2/movies, ${MOVIES:-...}
+    root_name: str              # the $name that root was declared as
+    parts: tuple[str, ...]      # where it is inside the root
+    template: str | None        # a destination's fields: {mtime:%Y/%m}/{name}
+    line: int
+    column: int
+
+    @property
+    def path(self) -> str:
+        return "/".join([self.root, *self.parts])
+
+    def holds(self, other: "Folder") -> bool:
+        """Whether other is this folder or inside it, by lineage."""
+        return other.root_name == self.root_name and other.parts[:len(self.parts)] == self.parts
+
+    def inside(self, outer: "Folder") -> tuple[str, ...]:
+        """Where it is inside outer (which holds it)."""
+        return self.parts[len(outer.parts):]
+
+
+@dataclass
+class Module:
+    name: str
+    kind: str                   # "move", "none" (hopper's own), "repo", "folder"
+    source: str | None = None   # a repo as HOPPER_PROCESS_REPO takes it, or a folder for /process
+    pinned: bool = True
+    arguments: list[str] = field(default_factory=list)
+    line: int = 0               # where its source is declared
+    origin: str = ""            # the module that declared it (@filebot for @filebot_tmdb)
+
+    def __post_init__(self) -> None:
+        self.origin = self.origin or self.name
+
+
+@dataclass
+class Hopper:
+    name: str
+    module: Module
+    steps: list[list[str]]
+    settings: dict[str, str]    # its own, outside the HOPPER_ shape settings
+    line: int
+    column: int
+    inline: bool = False
+
+
+@dataclass
+class Names:
+    stack: str
+    env: str | None
+    variables: dict[str, Variable]
+    folders: dict[str, Folder]
+    modules: dict[str, Module]
+    hoppers: dict[str, Hopper]      # in the order they're declared
+    notes: list[Mistake] = field(default_factory=list)
+
+
+def resolve(program: Program, find_module: Callable[[str], str | None] | None = None) -> Names:
+    return Resolver(program, find_module).run()
+
+
+class Resolver:
+    def __init__(self, program: Program, find_module):
+        self.program = program
+        self.find_module = find_module
+        self.declared: dict[str, dict[str, Declaration]] = {kind: {} for kind in
+                                                            ("hopper", "folder", "module", "step", "variable")}
+        self.variables: dict[str, Variable] = {}
+        self.folders: dict[str, Folder] = {}
+        self.modules: dict[str, Module] = {name: Module(name, name) for name in BUILT_IN_MODULES}
+        self.steps: dict[str, list[str]] = {}
+        self.resolving: set[tuple[str, str]] = set()     # bindings being followed now
+        self.failed: set[tuple[str, str]] = set()        # said already: not said again
+        self.errors: list[Mistake] = []
+
+    def keep_going(self, work, *arguments):
+        try:
+            return work(*arguments)
+        except HopError as error:
+            self.errors += [e for e in error.errors if e not in self.errors]
+            return None
+
+    def run(self) -> Names:
+        stack = self.program.stack
+        problem = project_name_problem(stack.text)
+        if problem:
+            self.errors.append(error_at(problem, stack).errors[0])
+        for declaration in self.program.declarations:
+            self.keep_going(self.collect, declaration)
+        for name in self.declared["variable"]:
+            self.keep_going(self.variable, name)
+        for name, declaration in self.declared["folder"].items():
+            self.keep_going(self.folder, declaration.name)
+        for name, declaration in self.declared["module"].items():
+            self.keep_going(self.module, declaration.name)
+        for name, declaration in self.declared["step"].items():
+            self.keep_going(self.step, declaration.name)
+        hoppers = {}
+        for name, declaration in self.declared["hopper"].items():
+            made = self.keep_going(self.hopper, declaration)
+            if made is not None:
+                hoppers[name] = made
+        self.keep_going(self.uses)
+        if self.errors:
+            raise HopError(self.errors)
+        return Names(stack.text, self.program.env.text if self.program.env else None,
+                     self.variables, self.folders, self.modules, hoppers)
+
+    def collect(self, declaration: Declaration) -> None:
+        token = declaration.name
+        names = self.declared[token.kind]
+        if token.text in names or (token.kind == "module" and token.text in BUILT_IN_MODULES):
+            first = names.get(token.text)
+            where = f"line {first.name.line}" if first else "hopper's own"
+            raise error_at(f"{token.raw} is declared twice (first: {where})", token)
+        names[token.text] = declaration
+
+    def uses(self) -> None:
+        """Every hopper and folder the graph names is declared."""
+        for link in self.program.links:
+            for token in (link.hopper, link.taker, link.folder):
+                if token is not None:
+                    self.lookup(token)
+        for folder in self.program.defaults.values():
+            self.lookup(folder)
+
+    def lookup(self, token: Token) -> Declaration:
+        declaration = self.declared[token.kind].get(token.text)
+        if declaration is None:
+            raise error_at(f"{token.raw} is never declared", token)
+        return declaration
+
+    def following(self, kind: str, token: Token, work):
+        """Follow one binding, guarding against one that leads back to itself;
+        a name that failed once is said once."""
+        key = (kind, token.text)
+        if key in self.failed:
+            raise HopError([])
+        if key in self.resolving:
+            raise error_at(f"{token.raw} is bound from itself, round a circle of bindings", token)
+        self.resolving.add(key)
+        try:
+            return work()
+        except HopError:
+            self.failed.add(key)
+            raise
+        finally:
+            self.resolving.discard(key)
+
+    # -- stack variables ------------------------------------------------------------------------
+
+    def variable(self, name: str) -> Variable:
+        if name in self.variables:
+            return self.variables[name]
+        declaration = self.declared["variable"][name]
+        value = declaration.value
+        self.variables[name] = Variable(name, value.text if value is not None else None, declaration.name.line)
+        return self.variables[name]
+
+    # -- folders --------------------------------------------------------------------------------
+
+    def folder(self, token: Token) -> Folder:
+        if token.text in self.folders:
+            return self.folders[token.text]
+        declaration = self.lookup(token)
+        made = self.following("folder", token, lambda: self.place(declaration))
+        self.folders[token.text] = made
+        return made
+
+    def place(self, declaration: Declaration) -> Folder:
+        value, name = declaration.value, declaration.name
+        if isinstance(value, Token) and value.kind == "variable":
+            if value.text not in self.declared["variable"]:
+                raise error_at(f"{value.raw} is never declared", value)
+            return Folder(name.text, self.variable(value.text).spelled, name.text, (), None, name.line, name.column)
+        if isinstance(value, Token):
+            return Folder(name.text, self.root(value), name.text, (), None, name.line, name.column)
+        return self.inside(name, value)
+
+    def root(self, value: Token) -> str:
+        path = value.text
+        if not path.startswith("/") or path == "/":
+            raise error_at(f"a root is an absolute path or a <VARIABLE>, not {value.raw}", value)
+        if path.endswith("/"):
+            raise error_at(f"no trailing slash: {path.rstrip('/')}", value)
+        if ".." in path.split("/") or "{" in path or "}" in path:
+            raise error_at(f"a root is a plain path: {value.raw}", value)
+        return path
+
+    def inside(self, name: Token, call: Call) -> Folder:
+        if not call.bound or len(call.arguments) != 1:
+            raise error_at(f"a folder inside another is bound with one relative path: "
+                           f"{name.raw} = {call.name.raw}(sorted)", call.name)
+        outer = self.folder(call.name)
+        if outer.template is not None:
+            raise error_at(f"{call.name.raw} has fields ({outer.template}): nothing goes inside it", call.name)
+        argument = call.arguments[0]
+        path = argument.text
+        if path.startswith("/") or path.startswith(".."):
+            raise error_at(f"a folder's argument is relative to {call.name.raw}: no leading / or ..", argument)
+        if "}" in path and "{" not in path:
+            raise error_at(f"a }} with no {{ before it in {path}", argument)
+        where, template = path, None
+        if "{" in path:
+            before = path[:path.index("{")]
+            slash = before.rfind("/")
+            where, template = (path[:slash], path[slash + 1:]) if slash >= 0 else ("", path)
+        parts = tuple(where.split("/")) if where else ()
+        if any(part in ("", ".", "..") for part in parts):
+            raise error_at(f"{path} isn't a plain relative path (no empty parts, . or ..)", argument)
+        return Folder(name.text, outer.root, outer.root_name, outer.parts + parts, template,
+                      name.line, name.column)
+
+    # -- modules --------------------------------------------------------------------------------
+
+    def module(self, token: Token) -> Module:
+        if token.text in self.modules:
+            return self.modules[token.text]
+        declaration = self.lookup(token)
+        made = self.following("module", token, lambda: self.bind(token, declaration.value))
+        self.modules[token.text] = made
+        return made
+
+    def bind(self, token: Token, value: Call | Token) -> Module:
+        if isinstance(value, Token):
+            return self.source(token.text, value)
+        base = self.module(value.name)
+        return Module(token.text, base.kind, base.source, base.pinned,
+                      base.arguments + [argument.text for argument in value.arguments],
+                      base.line, base.origin)
+
+    def source(self, name: str, value: Token) -> Module:
+        """A module's source: a short name (pinned with :tag), a URL, or a folder."""
+        text = value.text
+        if text.startswith(("/", "./", "../")):
+            return Module(name, "folder", text.rstrip("/") or "/", line=value.line)
+        short = SHORT_NAME.fullmatch(text)
+        if short is None:
+            pinned = "@" in text.rstrip("/").rsplit("/", 1)[-1]
+            return Module(name, "repo", text, pinned, line=value.line)
+        repository, tag = short["name"], short["tag"]
+        if REPO in self.declared["variable"]:
+            base = self.variable(REPO).spelled
+            address = f"{base}/{repository}" + ("" if repository.endswith(".git") else ".git")
+        else:
+            address = self.find_module(repository) if self.find_module else None
+            if address is None:
+                where = ("isn't in the module catalog" if self.find_module else
+                         "can't be found: there's no module catalog (--modules)")
+                raise error_at(f"{text} is a short name, and with no <{REPO}> declared it {where}; "
+                               f"declare <{REPO}> = https://... or give its full address", value)
+        return Module(name, "repo", address + (f"@{tag}" if tag else ""), tag is not None, line=value.line)
+
+    # -- steps ----------------------------------------------------------------------------------
+
+    def step(self, token: Token) -> list[str]:
+        """A step's words: a declared one's binding, or the name as it is."""
+        if token.text in self.steps:
+            return self.steps[token.text]
+        declaration = self.declared["step"].get(token.text)
+        if declaration is None:
+            return [token.text]
+        value = declaration.value
+        words = self.following("step", token,
+                               lambda: self.step(value.name) + [argument.text for argument in value.arguments])
+        self.steps[token.text] = words
+        return words
+
+    # -- hoppers --------------------------------------------------------------------------------
+
+    def hopper(self, declaration: Declaration) -> Hopper:
+        name = declaration.name
+        problem = blueprint.name_problem(name.text)
+        if problem:
+            raise error_at(problem.replace(repr(name.text), name.raw), name)
+        parts: Assembly = declaration.value
+        used = parts.modules[0]
+        if used.name.text not in self.modules and used.name.text not in self.declared["module"]:
+            raise error_at(f"{used.name.raw} is never declared", used.name)
+        base = self.module(used.name)
+        module = Module(base.name, base.kind, base.source, base.pinned,
+                        base.arguments + [argument.text for argument in used.arguments],
+                        base.line, base.origin)
+        steps = [self.step(step.name) + [argument.text for argument in step.arguments] for step in parts.steps]
+        settings: dict[str, str] = {}
+        for setting in parts.settings:
+            if setting.name in blueprint.SETTINGS:
+                raise error_at(f"{setting.name} is the graph's to say (its module, steps and folders), "
+                               "not a setting", setting.token)
+            if blueprint.is_secret(setting.name):
+                raise error_at(f"{setting.name} is a secret: it lives only in the env file", setting.token)
+            if setting.name in settings:
+                raise error_at(f"{setting.name} is set twice", setting.token)
+            settings[setting.name] = setting.value
+        return Hopper(name.text, module, steps, settings, name.line, name.column, declaration.inline)

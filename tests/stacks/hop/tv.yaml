@@ -1,0 +1,64 @@
+# written by hopper-yard from tv.hop: from here on, this file is the stack
+name: tv
+
+services:
+  web-ui:
+    image: hopper-web:latest
+    container_name: hopper-tv-web-ui
+    restart: unless-stopped        # no init: it handles docker stop itself
+    command: ["--root", "/volume1/docker/hopper/tv"]
+    env_file: stack.env            # it only reads PUID, PGID and TZ
+    ports: ["8380:8380"]
+    volumes:
+      - /volume1/docker/hopper/tv:/volume1/docker/hopper/tv      # finds <hopper>/data/hopper.db inside
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    cap_add: [SETUID, SETGID]      # to become PUID:PGID, then never again
+    security_opt: ["no-new-privileges:true"]
+  tv:
+    image: hopper:latest
+    container_name: hopper-tv-tv
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 30s
+    env_file:
+      stack.env
+    environment:
+      HOPPER_NAME: tv
+      HOPPER_INPUT: ${TV:-/volume2/tv}/_download
+      HOPPER_OUTPUT: ${TV:-/volume2/tv}/sorted
+      HOPPER_UNPROCESSED: ${TV:-/volume2/tv}/_retry
+      HOPPER_PROCESS_REPO: http://gitea.home.lan/hopper/filebot.git
+      HOPPER_PROCESS: ". TheTVDB '{ny}/{n} - {s00e00} - {t}'"
+      HOPPER_POSTPROCESS: |-
+        cleanup *.nfo *.sfv *.srr *.url *.lnk *.exe *.md5 *.par2 Thumbs.db .DS_Store *.txt *.jpg *.jpeg *.png *.srt *.sub *.idx *sample.* *sample/** *trailer.* *trailer/**;
+        jellyfin;
+        notify
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /volume1/docker/hopper/tv/tv/data:/data
+      - ${TV:-/volume2/tv}:${TV:-/volume2/tv}
+  anime:
+    image: hopper:latest
+    container_name: hopper-tv-anime
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 30s
+    env_file:
+      stack.env
+    environment:
+      HOPPER_NAME: anime
+      HOPPER_INPUT: ${TV:-/volume2/tv}/_retry
+      HOPPER_OUTPUT: ${TV:-/volume2/tv}/sorted
+      HOPPER_UNPROCESSED: ${TV:-/volume2/tv}/_unsorted
+      HOPPER_PROCESS_REPO: http://gitea.home.lan/hopper/filebot.git
+      HOPPER_PROCESS: ". AniDB '{ny}/{n} - {e} - {t}' --lang en"
+      HOPPER_POSTPROCESS: |-
+        delete;
+        jellyfin;
+        notify
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /volume1/docker/hopper/tv/anime/data:/data
+      - ${TV:-/volume2/tv}:${TV:-/volume2/tv}

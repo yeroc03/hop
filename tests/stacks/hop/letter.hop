@@ -1,0 +1,15 @@
+// The owner's first .hop: with +delete, so mailed letters leave the folder.
+stack letter
+env stack.env
+
+<LETTER> = /home/user/Documents
+
+@envelope = envelope
+
+$document = <LETTER>
+$letters  = $document(letters)
+$output   = $document(mailed)
+
+#envelope = (@envelope +delete)
+
+$letters > #envelope > $output

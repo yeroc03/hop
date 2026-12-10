@@ -1,0 +1,81 @@
+# written by hopper-yard from pdf.hop: from here on, this file is the stack
+name: pdf
+
+services:
+  web-ui:
+    image: hopper-web:latest
+    container_name: hopper-pdf-web-ui
+    restart: unless-stopped        # no init: it handles docker stop itself
+    command: ["--root", "/volume1/docker/hopper/pdf"]
+    env_file: stack.env            # it only reads PUID, PGID and TZ
+    ports: ["8380:8380"]
+    volumes:
+      - /volume1/docker/hopper/pdf:/volume1/docker/hopper/pdf      # finds <hopper>/data/hopper.db inside
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    cap_add: [SETUID, SETGID]      # to become PUID:PGID, then never again
+    security_opt: ["no-new-privileges:true"]
+  split:
+    image: hopper:latest
+    container_name: hopper-pdf-split
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 30s
+    env_file:
+      stack.env
+    environment:
+      HOPPER_NAME: split
+      HOPPER_INPUT: ${BOOKS:-/volume2/books}/_download
+      HOPPER_OUTPUT: ${BOOKS:-/volume2/books}/.hopperyard/pdf/pass/split
+      HOPPER_UNPROCESSED: ${BOOKS:-/volume2/books}/_unsorted
+      HOPPER_PROCESS: |-
+        move
+        *.pdf pdfs/{parent}/{name}
+        *.epub convert/{parent}/{name}
+      HOPPER_POSTPROCESS: cleanup
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /volume1/docker/hopper/pdf/split/data:/data
+      - ${BOOKS:-/volume2/books}:${BOOKS:-/volume2/books}
+  convert:
+    image: hopper:latest
+    container_name: hopper-pdf-convert
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 30s
+    env_file:
+      stack.env
+    environment:
+      HOPPER_NAME: convert
+      HOPPER_INPUT: ${BOOKS:-/volume2/books}/.hopperyard/pdf/pass/split/convert
+      HOPPER_OUTPUT: ${BOOKS:-/volume2/books}/converted
+      HOPPER_UNPROCESSED: ${BOOKS:-/volume2/books}/_unsorted
+      HOPPER_WORKSPACE: ${BOOKS:-/volume2/books}/.hopper/convert
+      HOPPER_PROCESS_REPO: http://gitea.home.lan/hopper/pdf_printer.git
+      HOPPER_PROCESS: .
+      HOPPER_POSTPROCESS: delete
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /volume1/docker/hopper/pdf/convert/data:/data
+      - ${BOOKS:-/volume2/books}:${BOOKS:-/volume2/books}
+  pdfs:
+    image: hopper:latest
+    container_name: hopper-pdf-pdfs
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 30s
+    env_file:
+      stack.env
+    environment:
+      HOPPER_NAME: pdfs
+      HOPPER_INPUT: ${BOOKS:-/volume2/books}/.hopperyard/pdf/pass/split/pdfs
+      HOPPER_OUTPUT: ${BOOKS:-/volume2/books}/converted
+      HOPPER_UNPROCESSED: ${BOOKS:-/volume2/books}/_unsorted
+      HOPPER_WORKSPACE: ${BOOKS:-/volume2/books}/.hopper/pdfs
+      HOPPER_PROCESS: move
+      HOPPER_POSTPROCESS: delete
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /volume1/docker/hopper/pdf/pdfs/data:/data
+      - ${BOOKS:-/volume2/books}:${BOOKS:-/volume2/books}

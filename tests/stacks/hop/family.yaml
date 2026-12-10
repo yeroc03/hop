@@ -1,0 +1,190 @@
+# written by hopper-yard from family.hop: from here on, this file is the stack
+name: family
+
+services:
+  web-ui:
+    image: hopper-web:latest
+    container_name: hopper-family-web-ui
+    restart: unless-stopped        # no init: it handles docker stop itself
+    command: ["--root", "/volume1/docker/hopper/family"]
+    env_file: stack.env            # it only reads PUID, PGID and TZ
+    ports: ["8380:8380"]
+    volumes:
+      - /volume1/docker/hopper/family:/volume1/docker/hopper/family      # finds <hopper>/data/hopper.db inside
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    cap_add: [SETUID, SETGID]      # to become PUID:PGID, then never again
+    security_opt: ["no-new-privileges:true"]
+  phones:
+    image: hopper:latest
+    container_name: hopper-family-phones
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 30s
+    env_file:
+      stack.env
+    environment:
+      HOPPER_NAME: phones
+      HOPPER_INPUT: ${PHOTOS:-/volume2/photos}/_phones
+      HOPPER_OUTPUT: ${PHOTOS:-/volume2/photos}/_staged
+      HOPPER_UNPROCESSED: ${PHOTOS:-/volume2/photos}/_unsorted
+      HOPPER_PROCESS: move
+      HOPPER_POSTPROCESS: 'cleanup *.aae *.thm .DS_Store Thumbs.db'
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /volume1/docker/hopper/family/phones/data:/data
+      - ${PHOTOS:-/volume2/photos}:${PHOTOS:-/volume2/photos}
+  camera:
+    image: hopper:latest
+    container_name: hopper-family-camera
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 30s
+    env_file:
+      stack.env
+    environment:
+      HOPPER_NAME: camera
+      HOPPER_INPUT: ${PHOTOS:-/volume2/photos}/_camera
+      HOPPER_OUTPUT: ${PHOTOS:-/volume2/photos}/_staged
+      HOPPER_UNPROCESSED: ${PHOTOS:-/volume2/photos}/_unsorted
+      HOPPER_PROCESS: move
+      HOPPER_POSTPROCESS: delete
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /volume1/docker/hopper/family/camera/data:/data
+      - ${PHOTOS:-/volume2/photos}:${PHOTOS:-/volume2/photos}
+  split:
+    image: hopper:latest
+    container_name: hopper-family-split
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 30s
+    env_file:
+      stack.env
+    environment:
+      HOPPER_NAME: split
+      HOPPER_INPUT: ${PHOTOS:-/volume2/photos}/_staged
+      HOPPER_OUTPUT: ${PHOTOS:-/volume2/photos}/.hopperyard/family/pass/split
+      HOPPER_UNPROCESSED: ${PHOTOS:-/volume2/photos}/_unsorted
+      HOPPER_PROCESS: |-
+        move
+        Screenshot* shots/{parent}/{name}
+        *.cr3 *.dng raw/{parent}/{name}
+        *.jpg *.jpeg *.heic dedupe/{parent}/{name}
+        *.mov *.mp4 encode/{parent}/{name}
+      HOPPER_POSTPROCESS: delete
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /volume1/docker/hopper/family/split/data:/data
+      - ${PHOTOS:-/volume2/photos}:${PHOTOS:-/volume2/photos}
+  shots:
+    image: hopper:latest
+    container_name: hopper-family-shots
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 30s
+    env_file:
+      stack.env
+    environment:
+      HOPPER_NAME: shots
+      HOPPER_INPUT: ${PHOTOS:-/volume2/photos}/.hopperyard/family/pass/split/shots
+      HOPPER_OUTPUT: ${PHOTOS:-/volume2/photos}/screenshots
+      HOPPER_UNPROCESSED: ${PHOTOS:-/volume2/photos}/_unsorted
+      HOPPER_WORKSPACE: ${PHOTOS:-/volume2/photos}/.hopper/shots
+      HOPPER_PROCESS: |-
+        move
+        {mtime:%Y}/{name}
+      HOPPER_POSTPROCESS: delete
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /volume1/docker/hopper/family/shots/data:/data
+      - ${PHOTOS:-/volume2/photos}:${PHOTOS:-/volume2/photos}
+  raw:
+    image: hopper:latest
+    container_name: hopper-family-raw
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 30s
+    env_file:
+      stack.env
+    environment:
+      HOPPER_NAME: raw
+      HOPPER_INPUT: ${PHOTOS:-/volume2/photos}/.hopperyard/family/pass/split/raw
+      HOPPER_OUTPUT: ${PHOTOS:-/volume2/photos}/raw
+      HOPPER_UNPROCESSED: ${PHOTOS:-/volume2/photos}/_unsorted
+      HOPPER_WORKSPACE: ${PHOTOS:-/volume2/photos}/.hopper/raw
+      HOPPER_PROCESS: |-
+        move
+        {mtime:%Y/%m}/{name}
+      HOPPER_POSTPROCESS: delete
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /volume1/docker/hopper/family/raw/data:/data
+      - ${PHOTOS:-/volume2/photos}:${PHOTOS:-/volume2/photos}
+  dedupe:
+    image: hopper:latest
+    container_name: hopper-family-dedupe
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 30s
+    env_file:
+      stack.env
+    environment:
+      HOPPER_NAME: dedupe
+      HOPPER_INPUT: ${PHOTOS:-/volume2/photos}/.hopperyard/family/pass/split/dedupe
+      HOPPER_OUTPUT: ${PHOTOS:-/volume2/photos}/_to_date
+      HOPPER_UNPROCESSED: ${PHOTOS:-/volume2/photos}/_unsorted
+      HOPPER_WORKSPACE: ${PHOTOS:-/volume2/photos}/.hopper/dedupe
+      HOPPER_PROCESS_REPO: http://gitea.home.lan/hopper/czkawka.git@v0.4
+      HOPPER_PROCESS: .
+      HOPPER_POSTPROCESS: delete
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /volume1/docker/hopper/family/dedupe/data:/data
+      - ${PHOTOS:-/volume2/photos}:${PHOTOS:-/volume2/photos}
+  encode:
+    image: hopper:latest
+    container_name: hopper-family-encode
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 30s
+    env_file:
+      stack.env
+    environment:
+      HOPPER_NAME: encode
+      HOPPER_INPUT: ${PHOTOS:-/volume2/photos}/.hopperyard/family/pass/split/encode
+      HOPPER_OUTPUT: ${PHOTOS:-/volume2/photos}/_to_date
+      HOPPER_UNPROCESSED: ${PHOTOS:-/volume2/photos}/_unsorted
+      HOPPER_WORKSPACE: ${PHOTOS:-/volume2/photos}/.hopper/encode
+      HOPPER_PROCESS_REPO: http://gitea.home.lan/hopper/ffmpeg.git@v1.0
+      HOPPER_PROCESS: . -c:v libx265 -crf 24 -c:a aac
+      HOPPER_POSTPROCESS: delete
+      FFMPEG_CPUS: '2'
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /volume1/docker/hopper/family/encode/data:/data
+      - ${PHOTOS:-/volume2/photos}:${PHOTOS:-/volume2/photos}
+  date:
+    image: hopper:latest
+    container_name: hopper-family-date
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 30s
+    env_file:
+      stack.env
+    environment:
+      HOPPER_NAME: date
+      HOPPER_INPUT: ${PHOTOS:-/volume2/photos}/_to_date
+      HOPPER_OUTPUT: ${PHOTOS:-/volume2/photos}/library
+      HOPPER_UNPROCESSED: ${PHOTOS:-/volume2/photos}/_unsorted
+      HOPPER_PROCESS: |-
+        move
+        {mtime:%Y/%m}/{name}
+      HOPPER_POSTPROCESS: |-
+        delete;
+        notify
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /volume1/docker/hopper/family/date/data:/data
+      - ${PHOTOS:-/volume2/photos}:${PHOTOS:-/volume2/photos}

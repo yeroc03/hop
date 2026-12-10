@@ -65,7 +65,7 @@ class AddHopperTests(unittest.TestCase):
         self.assertEqual(added, [
             "  camera:",
             "    image: hopper:latest",
-            "    container_name: hopper-camera",
+            "    container_name: hopper-media-camera",
             "    restart: unless-stopped",
             "    init: true",
             "    stop_grace_period: 30s",

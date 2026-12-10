@@ -1,0 +1,112 @@
+"""The .hop compiler: a stack written in hop, compiled to the compose file
+hopper-yard works with. The language is in the project's hop.md, this
+compiler's design in hop-compiler.md.
+
+    pdf.hop
+       │ 1 tokens   words with a kind, a line and a column, quoted or not    tokens.py
+       │ 2 parse    a tree: header, declarations, graph lines                 parse.py
+       │ 3 names    every name resolved: bindings flattened, folders traced   names.py
+       │ 4 facts    graph lines merged into facts about each hopper           facts.py
+       │ 5 build    the facts replayed as board actions → Stack (model.py)    build.py
+       │ 6 check    checks.check_stack plus .hop's own, cited by line         checks.py
+       ▼ 7 write   templates + translate → pdf.yaml                           here
+
+Stages 1 to 4 know nothing of compose; 5 to 7 are hopper-yard as it stands
+(the model is the intermediate form, the board's actions the code
+generation): the pic → troff arrangement, a little language that writes
+another program's input, and that input stays the truth. After the first
+compile the YAML is the stack, edited on the board as any stack: nothing
+writes back to the .hop.
+
+An error (HopError) means nothing is built. A problem means the file is
+written but Check and Deploy refuse it. Warnings and notes never stop anything.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field, replace
+from pathlib import Path
+from typing import Callable
+
+from ..compose import ComposeFile
+from ..model import Stack
+from ..templates import DEFAULT_SETUP, Setup
+from ..translate import write_stack
+from .build import Built, build, for_compose
+from .checks import check, read_values
+from .facts import gather
+from .mistakes import HopError, Mistake
+from .names import Names, resolve
+from .parse import parse
+from .tokens import tokens
+
+__all__ = ["Compiled", "HopError", "Mistake", "compile_hop"]
+
+
+@dataclass
+class Compiled:
+    text: str                   # the compose file
+    stack: Stack
+    mistakes: list[Mistake] = field(default_factory=list)   # problems, warnings, notes
+
+    @property
+    def problems(self) -> list[Mistake]:
+        return [mistake for mistake in self.mistakes if mistake.level == "problem"]
+
+
+def compile_hop(text: str, file: str = "stack.hop", folder: Path | None = None,
+                find_module: Callable[[str], str | None] | None = None,
+                setup: Setup = DEFAULT_SETUP) -> Compiled:
+    """Compile a .hop file's text. folder is where it sits (the stacks folder),
+    for its env file; without one, the env file isn't read. find_module gives
+    a short module name's clone address (the module catalog), or None."""
+    program = parse(tokens(text))
+    names = resolve(program, find_module)
+    facts = gather(program, names)
+    setup = replace(setup, env_file=names.env or setup.env_file)
+    env_line = program.env.line if program.env else None
+
+    mistakes: list[Mistake] = []
+    values: dict[str, str] = {}
+    if folder is not None:
+        env_path = Path(folder) / setup.env_file
+        values = read_values([Path(folder) / ".env", env_path])
+        if not env_path.is_file():
+            mistakes.append(Mistake("warning", f"{setup.env_file} isn't there yet: the hoppers read PUID "
+                                               "and PGID from it, and compose needs it before deploying",
+                                    env_line))
+        required_values(names, values, setup.env_file)
+
+    built = build(names, facts, str(Path(file).with_suffix(".yaml")), setup)
+    mistakes += built.mistakes
+    mistakes += check(built.stack, names, facts, values)
+    mistakes.sort(key=lambda mistake: (mistake.line or 0))
+    return Compiled(write(built, file, setup), built.stack, mistakes)
+
+
+def required_values(names: Names, values: dict[str, str], env_file: str) -> None:
+    """A required <NAME> the file uses needs a value in the env file: the one
+    thing compose could refuse that the compiler can't settle itself."""
+    used = [folder.root for folder in names.folders.values()]
+    used += [module.source or "" for module in names.modules.values()]
+    errors = []
+    for variable in names.variables.values():
+        if variable.default is None and not values.get(variable.name) \
+                and any(variable.spelled in text for text in used):
+            errors.append(Mistake("error", f"<{variable.name}> is required, and {env_file} gives it no "
+                                           f"value: compose would refuse the file. Set {variable.name}= "
+                                           f"there, or give it a default (<{variable.name}> = /path)",
+                                  variable.line))
+    if errors:
+        raise HopError(errors)
+
+
+def write(built: Built, file: str, setup: Setup) -> str:
+    """Stage 7: the compose file. The hoppers in the order they're declared,
+    each one's own settings set on its service after it's written."""
+    text = write_stack(built.stack, setup)
+    compose = ComposeFile(text)
+    for hopper in built.stack.hoppers:
+        for name, value in built.settings.get(hopper.name, {}).items():
+            compose.set_variable(hopper.service, name, for_compose(value))
+    return f"# written by hopper-yard from {Path(file).name}: from here on, this file is the stack\n" \
+        + compose.text()

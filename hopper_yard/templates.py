@@ -29,6 +29,29 @@ class Setup:
 DEFAULT_SETUP = Setup()
 
 
+def next_web_port(texts: list[str], first: int = DEFAULT_SETUP.web_port) -> int:
+    """The first port from `first` on that no stack's web UI publishes on the
+    NAS (each stack needs its own), given the stacks' compose files' text."""
+    taken = set()
+    for text in texts:
+        try:
+            compose = ComposeFile(text)
+            services = [compose.service(name) for name in compose.service_names()]
+        except Exception:                   # a file hopper-yard can't read takes no port
+            continue
+        for service in services:
+            if not isinstance(service, dict) or blueprint.WEB_IMAGE not in str(service.get("image") or ""):
+                continue
+            for port in service.get("ports") or []:
+                parts = str(port).split(":")
+                if len(parts) >= 2 and parts[-2].isdigit():
+                    taken.add(int(parts[-2]))
+    port = first
+    while port in taken:
+        port += 1
+    return port
+
+
 def data_folder(setup: Setup, stack_name: str, hopper_name: str) -> str:
     """Where a hopper keeps its database and logs, on the NAS."""
     return f"{setup.hoppers_folder}/{stack_name}/{hopper_name}/data"
@@ -61,7 +84,7 @@ services:
 HOPPER_SERVICE = """\
 {service}:
   image: {image}
-  container_name: hopper-{name}
+  container_name: hopper-{stack}-{name}
   restart: unless-stopped
   init: true
   stop_grace_period: 30s
@@ -82,10 +105,12 @@ def add_hopper_service(compose: ComposeFile, hopper: Hopper, setup: Setup = DEFA
     """Add a new hopper's service to a compose file: the service around it
     (image, restart, the env file), its settings, and its mounts. Every hopper
     gets the Docker socket, as the owner's hoppers have now (hopper removes the
-    tool containers it labelled through it)."""
+    tool containers it labelled through it). Its container is named
+    hopper-<stack>-<name>, the stack a namespace (decided 2026-12-08, for looks:
+    nothing finds a container by its name)."""
     service = hopper.service or hopper.name
     compose.add_service(service, HOPPER_SERVICE.format(
-        service=service, name=hopper.name, image=setup.image, env_file=setup.env_file,
+        service=service, name=hopper.name, stack=compose.name(), image=setup.image, env_file=setup.env_file,
         socket=blueprint.DOCKER_SOCKET))
     settings = hopper.settings()
     for setting in SETTING_ORDER:

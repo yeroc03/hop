@@ -1,0 +1,37 @@
+# written by hopper-yard from letter.hop: from here on, this file is the stack
+name: letter
+
+services:
+  web-ui:
+    image: hopper-web:latest
+    container_name: hopper-letter-web-ui
+    restart: unless-stopped        # no init: it handles docker stop itself
+    command: ["--root", "/volume1/docker/hopper/letter"]
+    env_file: stack.env            # it only reads PUID, PGID and TZ
+    ports: ["8380:8380"]
+    volumes:
+      - /volume1/docker/hopper/letter:/volume1/docker/hopper/letter      # finds <hopper>/data/hopper.db inside
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    cap_add: [SETUID, SETGID]      # to become PUID:PGID, then never again
+    security_opt: ["no-new-privileges:true"]
+  envelope:
+    image: hopper:latest
+    container_name: hopper-letter-envelope
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 30s
+    env_file:
+      stack.env
+    environment:
+      HOPPER_NAME: envelope
+      HOPPER_INPUT: ${LETTER:-/home/user/Documents}/letters
+      HOPPER_OUTPUT: ${LETTER:-/home/user/Documents}/mailed
+      HOPPER_PROCESS_REPO: http://gitea.home.lan/hopper/envelope.git
+      HOPPER_PROCESS: .
+      HOPPER_POSTPROCESS: delete
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /volume1/docker/hopper/letter/envelope/data:/data
+      - ${LETTER:-/home/user/Documents}:${LETTER:-/home/user/Documents}

@@ -1,0 +1,80 @@
+# written by hopper-yard from movies.hop: from here on, this file is the stack
+name: movies
+
+services:
+  web-ui:
+    image: hopper-web:latest
+    container_name: hopper-movies-web-ui
+    restart: unless-stopped        # no init: it handles docker stop itself
+    command: ["--root", "/volume1/docker/hopper/movies"]
+    env_file: stack.env            # it only reads PUID, PGID and TZ
+    ports: ["8380:8380"]
+    volumes:
+      - /volume1/docker/hopper/movies:/volume1/docker/hopper/movies      # finds <hopper>/data/hopper.db inside
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    cap_add: [SETUID, SETGID]      # to become PUID:PGID, then never again
+    security_opt: ["no-new-privileges:true"]
+  take:
+    image: hopper:latest
+    container_name: hopper-movies-take
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 30s
+    env_file:
+      stack.env
+    environment:
+      HOPPER_NAME: take
+      HOPPER_INPUT: ${MOVIES:-/volume2/movies}/_download
+      HOPPER_OUTPUT: ${MOVIES:-/volume2/movies}/_staged
+      HOPPER_UNPROCESSED: ${MOVIES:-/volume2/movies}/_unsorted
+      HOPPER_PROCESS: move
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /volume1/docker/hopper/movies/take/data:/data
+      - ${MOVIES:-/volume2/movies}:${MOVIES:-/volume2/movies}
+  encode:
+    image: hopper:latest
+    container_name: hopper-movies-encode
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 30s
+    env_file:
+      stack.env
+    environment:
+      HOPPER_NAME: encode
+      HOPPER_INPUT: ${MOVIES:-/volume2/movies}/_encode
+      HOPPER_OUTPUT: ${MOVIES:-/volume2/movies}/_staged
+      HOPPER_UNPROCESSED: ${MOVIES:-/volume2/movies}/_unsorted
+      HOPPER_PROCESS_REPO: http://gitea.home.lan/hopper/ffmpeg.git@v1.0
+      HOPPER_PROCESS: ". '-c:v libx265 -crf 22 -c:a copy'"
+      HOPPER_POSTPROCESS: delete
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /volume1/docker/hopper/movies/encode/data:/data
+      - ${MOVIES:-/volume2/movies}:${MOVIES:-/volume2/movies}
+  movies:
+    image: hopper:latest
+    container_name: hopper-movies-movies
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 30s
+    env_file:
+      stack.env
+    environment:
+      HOPPER_NAME: movies
+      HOPPER_INPUT: ${MOVIES:-/volume2/movies}/_staged
+      HOPPER_OUTPUT: ${MOVIES:-/volume2/movies}/sorted
+      HOPPER_UNPROCESSED: ${MOVIES:-/volume2/movies}/_unsorted
+      HOPPER_PROCESS_REPO: http://gitea.home.lan/hopper/filebot.git@v1.0
+      HOPPER_PROCESS: ". TheMovieDB '{ny} {vf}'"
+      HOPPER_POSTPROCESS: |-
+        delete;
+        cleanup;
+        notify;
+        jellyfin
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /volume1/docker/hopper/movies/movies/data:/data
+      - ${MOVIES:-/volume2/movies}:${MOVIES:-/volume2/movies}

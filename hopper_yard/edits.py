@@ -27,7 +27,7 @@ from pathlib import PurePosixPath
 
 from . import blueprint, templates
 from .compose import project_name_problem
-from .model import YARD_FOLDER, Hopper, Mount, Share, Stack
+from .model import ASIDE, YARD_FOLDER, Hopper, Mount, Share, Stack
 from .templates import DEFAULT_SETUP, Setup
 from .translate import read_stack
 
@@ -154,6 +154,33 @@ def connect(stack: Stack, upstream: str, downstream: str, branch: str | None = N
             _in_series(stack, feeder, taker, share)
         else:
             feeder.output = taker.input
+    _keep_out_of_the_yard(taker, feeder, share)
+    return deletes(taker)
+
+
+def connect_aside(stack: Stack, upstream: str, downstream: str) -> str | None:
+    """Make what one hopper sets aside feed another (.hop's 2|): upstream's
+    unprocessed folder becomes a chain folder named after the hopper it feeds,
+    aside/<downstream>, which downstream watches. The one case of setting aside
+    into the yard (checks.namespaces allows it): downstream must set aside
+    somewhere of its own, since the pipe is its feeder's unprocessed folder.
+
+    Like any hopper fed from a chain folder, downstream deletes what it takes
+    and keeps its workspace out of the yard. Returns that in words, or None."""
+    if stack.name is None:
+        raise EditError("name the stack first: its chain folders are under its name")
+    feeder, taker = stack.hopper(upstream), stack.hopper(downstream)
+    if feeder is taker:
+        raise EditError(f"{upstream} can't feed itself")
+    share = feeder.share
+    if share is None:
+        raise EditError(f"{upstream} mounts no share")
+    if share not in taker.shares:
+        raise EditError(f"{downstream} doesn't mount {share.path}, the share {upstream} works in: "
+                        "a pipeline stays in one share, since files move by rename")
+    folder = chain_folder(share, stack.name, ASIDE, taker.name)
+    feeder.unprocessed = folder
+    taker.input = folder
     _keep_out_of_the_yard(taker, feeder, share)
     return deletes(taker)
 
@@ -368,6 +395,7 @@ def _outside_the_yard(folder: str | None) -> bool:
 
 
 def chain_folder(share: Share, stack: str, kind: str, name: str) -> str:
-    """A folder between hoppers: <share>/.hopperyard/<stack>/pass/<feeder>, or
-    <share>/.hopperyard/<stack>/into/<watcher>."""
+    """A folder between hoppers: <share>/.hopperyard/<stack>/pass/<feeder>,
+    <share>/.hopperyard/<stack>/into/<watcher>, or
+    <share>/.hopperyard/<stack>/aside/<watcher> (one hopper's leftovers)."""
     return str(share.path / YARD_FOLDER / stack / kind / name)
