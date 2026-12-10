@@ -118,7 +118,7 @@ def connect(stack: Stack, upstream: str, downstream: str, branch: str | None = N
     """Make one hopper feed another: an edge drawn from upstream to downstream.
 
     - With a branch: fan-out. Downstream watches one branch of upstream's
-      output (pass/<upstream>/<branch>); upstream's module decides what goes
+      output (pass/<upstream>/<branch>); upstream's processor decides what goes
       in each branch.
     - Downstream already fed from a chain folder by another hopper: fan-in.
       Every hopper feeding it, upstream too, now fills into/<downstream>.
@@ -188,11 +188,11 @@ def connect_aside(stack: Stack, upstream: str, downstream: str) -> str | None:
 def fan_out(stack: Stack, upstream: str, downstream: str) -> str | None:
     """Make upstream feed downstream as well as every hopper it feeds now: each
     gets a branch of its output named after it (pass/<upstream>/<taker>), and
-    upstream's module decides what goes in each.
+    upstream's processor decides what goes in each.
 
-    When upstream has no module of its own (none chosen yet, or hopper's own
+    When upstream has no processor of its own (none chosen yet, or hopper's own
     move or none), it's given move rules into its branches, leaving only the
-    globs to type (branch_rules). A module is left alone: it may name files
+    globs to type (branch_rules). A processor is left alone: it may name files
     its own way. Returns what was written, in words, or None."""
     feeder = stack.hopper(upstream)
     output = feeder.output_folder

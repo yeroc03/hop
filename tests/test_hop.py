@@ -32,7 +32,7 @@ from hopper import contract
 HOP = STACKS / "hop"
 FAKE_DOCKER = Path(__file__).resolve().parent / "bin" / "docker"
 
-# The module catalog, as hopper-yard's would answer for short names.
+# The catalog of processors, as hopper-yard's would answer for short names.
 CATALOG = {name: f"http://gitea.home.lan/hopper/{name}.git"
            for name in ("filebot", "ebook", "beets", "envelope", "pdf_printer", "ffmpeg", "czkawka")}
 
@@ -238,10 +238,10 @@ class ErrorTests(unittest.TestCase):
         self.assertError("stack s\n$a = $b(x)\n$b = $a(y)\n#h = (@move)\n$a > #h\n", "bound from itself")
         self.assertEqual(len(errors("stack s\n$a = $b(x)\n$b = $a(y)\n#h = (@move)\n$a > #h\n")), 1)
         self.assertError(HEAD + "@f = nothing\n#a = (@f)\n$in > #a\n",
-                         "5:6: nothing is a short name, and with no <REPO> declared it isn't in the module catalog")
-        with self.assertRaises(HopError) as raised:
-            compile_hop(HEAD + "@f = filebot\n#a = (@f)\n$in > #a\n")
-        self.assertIn("there's no module catalog (--modules)", raised.exception.errors[0].message)
+                         "5:6: nothing: the catalog of processors (hopper-yard's PROCESSORS) has no nothing")
+        # With no catalog, a short name isn't checked: it's written through ${PROCESSORS}.
+        stack = compile_hop(HEAD + "@f = nothing\n#a = (@f)\n$in > #a\n").stack
+        self.assertEqual(stack.hopper("a").process, "${PROCESSORS}/nothing.git")
 
     def test_folders(self):
         self.assertError(HEAD + "$bad = $root(/abs)\n", "5:14: a folder's argument is relative to $root")
@@ -368,7 +368,11 @@ class PrintingTests(unittest.TestCase):
         printed = print_hop(read_stack(text), "media.yaml", ComposeFile(text))
         self.assertEqual(printed, print_hop(read_stack(text), "media.yaml", ComposeFile(text)))
         self.assertIn("$movies_download = $movies(_download)", printed)
-        self.assertIn("+calibre_add = http://gitea.home.lan/hopper-postprocessor/calibre-add.git", printed)
+        self.assertIn("+calibre_add = calibre-add", printed)           # ${POSTPROCESSORS}/calibre-add.git
+        self.assertIn("@filebot = filebot", printed)                   # ${PROCESSORS}/filebot.git
+        literal = text.replace("${PROCESSORS}/filebot.git", "http://gitea.home.lan/hopper/filebot.git@v1")
+        self.assertIn("@filebot = http://gitea.home.lan/hopper/filebot.git@v1",
+                      print_hop(read_stack(literal), "media.yaml", ComposeFile(literal)))
         self.assertIn('#movies = (@filebot(TheMovieDB "{ny} {vf}" --file-filter "f.video && minutes >= 3" '
                       "-non-strict) +cleanup +notify +jellyfin CLEANUP_PATTERNS=", printed)
         self.assertIn("$movies_download > #movies > $movies_sorted 2> $movies_unsorted", printed)
@@ -395,21 +399,32 @@ class WritingTests(unittest.TestCase):
                          [["/steps/stash.py", "x y"]])
         self.assertEqual(as_compose_gives["EXTRA"], "a $b")
 
-    def test_processors_from_repo_from_a_url_and_from_a_folder(self):
-        text = HEAD + "<REPO> = https://gitea.home.lan\n@f = filebot:v1.0\n" \
+    def test_processors_from_their_organization_from_a_url_and_from_a_folder(self):
+        text = HEAD + "@f = filebot:v1.0\n" \
                       "@u = https://example.org/x.git@v2\n@m = /volume1/docker/hopper/dev/m\n" \
                       "+p = print:v1\n#a = (@f +p)\n#b = (@u)\n#c = (@m)\n$in > #a | #b | #c\n"
         stack = compiled(text).stack
-        self.assertEqual(stack.hopper("a").process,
-                         "${REPO:-https://gitea.home.lan}/hopper-processor/filebot.git@v1.0")
-        self.assertEqual(stack.hopper("a").postprocess,
-                         "${REPO:-https://gitea.home.lan}/hopper-postprocessor/print.git@v1")
+        self.assertEqual(stack.hopper("a").process, "${PROCESSORS}/filebot.git@v1.0")
+        self.assertEqual(stack.hopper("a").postprocess, "${POSTPROCESSORS}/print.git@v1")
         self.assertEqual((stack.hopper("b").process, stack.hopper("b").runs), ("https://example.org/x.git@v2", "repo"))
         c = stack.hopper("c")
         self.assertEqual((c.process, c.runs), ("/volume1/docker/hopper/dev/m", "folder"))
         self.assertIn(Mount("/volume1/docker/hopper/dev/m", "/volume1/docker/hopper/dev/m"), c.mounts)
         self.assertNotIn("/volume1/docker/hopper/dev/m", [str(share.path) for share in c.shares])
         self.assertIn("is an absolute path", errors(HEAD + "@m = ./m\n#a = (@m)\n$in > #a\n")[0])
+
+    def test_an_organization_given_a_default_in_the_file(self):
+        text = HEAD + "<PROCESSORS> = https://example.org/p\n@f = filebot:v1.0\n#a = (@f)\n$in > #a\n"
+        self.assertEqual(compiled(text).stack.hopper("a").process,
+                         "${PROCESSORS:-https://example.org/p}/filebot.git@v1.0")
+
+    def test_an_organization_the_env_file_doesnt_give(self):
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / "stack.env").write_text("PUID=1026\nPGID=100\n")
+            with self.assertRaises(HopError) as raised:
+                compiled(HEAD + "+p = print:v1\n#a = (@move +p)\n$in > #a\n", Path(folder))
+        self.assertIn("written through ${POSTPROCESSORS}, and stack.env gives it no value",
+                      raised.exception.errors[0].message)
 
     def test_code_inside_a_mounted_share_needs_no_mount_of_its_own(self):
         text = HEAD + "+stash = /volume2/x/_steps/stash.py\n#a = (@move(*) +stash(/data))\n$in > #a > $out\n"
@@ -466,7 +481,7 @@ class CommandTests(unittest.TestCase):
         self.folder = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.folder)
         shutil.copy(HOP / "stack.env", self.folder)
-        (self.folder / "little.hop").write_text("stack little\n<REPO> = https://github.com/yeroc03\n"
+        (self.folder / "little.hop").write_text("stack little\n<PROCESSORS> = https://github.com/yeroc03\n"
                                                 "@f = f:v1\n$r = /volume2/r\n$in = $r(_in)\n"
                                                 "#a = (@f)\n$in > #a\n")
 

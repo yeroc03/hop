@@ -15,10 +15,10 @@ services:
       HOPPER_OUTPUT: sorted
       HOPPER_UNPROCESSED: _unsorted
       HOPPER_MAX_FILES: "25"
-      HOPPER_PROCESS: http://gitea.home.lan/hopper/ebook.git
+      HOPPER_PROCESS: ${PROCESSORS}/ebook.git
       HOPPER_POSTPROCESS: >-
         cleanup;
-        http://gitea.home.lan/hopper-postprocessor/calibre-add.git;
+        ${POSTPROCESSORS}/calibre-add.git;
         notify;
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
@@ -39,7 +39,7 @@ services:
       HOPPER_OUTPUT: sorted
       HOPPER_UNPROCESSED: _unsorted
       HOPPER_PROCESS: >-
-        http://gitea.home.lan/hopper/filebot.git TheMovieDB "{ny} {vf}"
+        ${PROCESSORS}/filebot.git TheMovieDB "{ny} {vf}"
         --file-filter "f.video && minutes >= 3"
         -non-strict
       CLEANUP_PATTERNS: >-
@@ -68,7 +68,7 @@ services:
       HOPPER_INPUT: /volume2/music/_download
       HOPPER_OUTPUT: sorted
       HOPPER_UNPROCESSED: _unsorted
-      HOPPER_PROCESS: http://gitea.home.lan/hopper/beets.git
+      HOPPER_PROCESS: ${PROCESSORS}/beets.git
       CLEANUP_PATTERNS: >-
         *.jpg *.jpeg *.m3u *.log *.cue *.m3u8 *.txt *.nfo Thumbs.db .DS_Store *sample.*
       HOPPER_POSTPROCESS: >-
@@ -93,7 +93,7 @@ services:
       HOPPER_OUTPUT: sorted
       HOPPER_UNPROCESSED: _unsorted
       HOPPER_PROCESS: >-
-        http://gitea.home.lan/hopper/filebot.git TheTVDB "{n}/{n} - {s00e00} - {t}"
+        ${PROCESSORS}/filebot.git TheTVDB "{n}/{n} - {s00e00} - {t}"
         --file-filter "f.video && minutes >= 3"
       CLEANUP_PATTERNS: >-
         *.nfo *.sfv *.srr *.url *.lnk *.exe *.md5 *.par2 Thumbs.db .DS_Store

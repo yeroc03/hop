@@ -57,8 +57,8 @@ def compile_hop(text: str, file: str = "stack.hop", folder: Path | None = None,
                 find_processor: Callable[[str], str | None] | None = None,
                 setup: Setup = DEFAULT_SETUP) -> Compiled:
     """Compile a .hop file's text. folder is where it sits (the stacks folder),
-    for its env file; without one, the env file isn't read. find_processor gives
-    a short processor name's clone address (the module catalog), or None."""
+    for its env file; without one, the env file isn't read. find_processor says
+    whether hopper-yard's catalog of processors has a name (None: no catalog)."""
     program = parse(tokens(text))
     names = resolve(program, find_processor)
     facts = gather(program, names)
@@ -88,9 +88,15 @@ def required_values(names: Names, values: dict[str, str], env_file: str) -> None
     thing compose could refuse that the compiler can't settle itself."""
     used = [folder.root for folder in names.folders.values()]
     used += [processor.source or "" for processor in names.processors.values()]
+    used += [step[0] for hopper in names.hoppers.values() for step in hopper.steps if step]
     errors = []
     for variable in names.variables.values():
-        if variable.default is None and not values.get(variable.name) \
+        if not variable.declared and not values.get(variable.name):
+            errors.append(Mistake("error", f"a short name is written through ${{{variable.name}}}, and "
+                                           f"{env_file} gives it no value: set {variable.name}= there "
+                                           "(the organization's address), or declare "
+                                           f"<{variable.name}> = https://...", None))
+        elif variable.default is None and not values.get(variable.name) \
                 and any(variable.spelled in text for text in used):
             errors.append(Mistake("error", f"<{variable.name}> is required, and {env_file} gives it no "
                                            f"value: compose would refuse the file. Set {variable.name}= "

@@ -52,7 +52,7 @@ services:
       HOPPER_OUTPUT: ${BOOKS:-/volume2/books}/converted
       HOPPER_UNPROCESSED: ${BOOKS:-/volume2/books}/_unsorted
       HOPPER_WORKSPACE: ${BOOKS:-/volume2/books}/.hopper/convert
-      HOPPER_PROCESS: http://gitea.home.lan/hopper/pdf_printer.git
+      HOPPER_PROCESS: ${PROCESSORS}/pdf_printer.git
       HOPPER_POSTPROCESS: delete
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock

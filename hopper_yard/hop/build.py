@@ -58,7 +58,7 @@ def command(words: list[str]) -> str:
 
 def steps_setting(steps: list[list[str]]) -> str | None:
     """HOPPER_POSTPROCESS for these steps: one a line, as the owner writes them;
-    unset when there are none. A source is written as it is (it may hold ${REPO});
+    unset when there are none. A source is written as it is (it may hold ${PROCESSORS});
     only the arguments' $ are doubled."""
     if not steps:
         return None
@@ -139,7 +139,7 @@ class Builder:
 
     def process(self, processor: Processor) -> str:
         """HOPPER_PROCESS for a processor: its source, then its arguments. The source
-        is written as it is (it may hold ${REPO}); only the arguments' $ are doubled."""
+        is written as it is (it may hold ${PROCESSORS}); only the arguments' $ are doubled."""
         if processor.kind == "move":
             return "move"                       # phase 4 writes its rules
         if processor.kind == "none":

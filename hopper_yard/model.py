@@ -134,7 +134,7 @@ class Hopper:
         return self.words[1:]
 
     @property
-    def module(self) -> str:
+    def processor(self) -> str:
         """What runs, in words: hopper's own, a repository (and its pin), or a folder."""
         command = self.command
         if command is None:

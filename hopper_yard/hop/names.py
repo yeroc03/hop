@@ -17,11 +17,13 @@ starts. A step that's never declared is one of hopper's own (+delete,
 +cleanup, +notify, +jellyfin, +webhook): its name is passed on as it is. A
 step declared from a source (+print = print:v1) is a postprocessor.
 
-Short names are looked up here too, each in its organization: a processor's
-in <REPO>/hopper-processor when the file declares <REPO>, else in
-hopper-yard's catalog (find_processor); a postprocessor's in
-<REPO>/hopper-postprocessor. What comes out is each one's source, the first
-word of its command in hopper's settings.
+A short name is written through its organization's stack variable: a
+processor's ${PROCESSORS}/filebot.git@v1, a postprocessor's
+${POSTPROCESSORS}/print.git@v1. The file may declare either (with a default,
+or required); undeclared, it's taken as written, its value from the env file.
+With hopper-yard's catalog of processors at hand (find_processor), a
+processor's short name must be in it. What comes out is each one's source, the
+first word of its command in hopper's settings.
 """
 from __future__ import annotations
 
@@ -37,7 +39,6 @@ from .tokens import Token
 
 BUILT_IN_PROCESSORS = ("move", "none")
 SHORT_NAME = re.compile(r"(?P<name>[A-Za-z0-9._-]+)(:(?P<tag>[A-Za-z0-9._+-]+))?")
-REPO = "REPO"                   # the stack variable short processor names resolve in
 
 
 @dataclass
@@ -45,10 +46,14 @@ class Variable:
     name: str
     default: str | None         # None: required
     line: int
+    declared: bool = True       # False: PROCESSORS or POSTPROCESSORS, used by a short name
 
     @property
     def spelled(self) -> str:
-        """As compose reads it: ${MOVIES:-/volume2/movies}, or ${INBOX:?} when required."""
+        """As compose reads it: ${MOVIES:-/volume2/movies}, ${INBOX:?} when required, and
+        ${PROCESSORS} when the file uses it without declaring it."""
+        if not self.declared:
+            return f"${{{self.name}}}"
         if self.default is None:
             return f"${{{self.name}:?}}"
         return f"${{{self.name}:-{self.default}}}"
@@ -300,23 +305,23 @@ class Resolver:
             pinned = "@" in text.rstrip("/").rsplit("/", 1)[-1]
             return Processor(name, "repo", text, pinned, line=value.line)
         repository, tag = short["name"], short["tag"]
-        if REPO in self.declared["variable"]:
-            address = self.in_repo(blueprint.PROCESSORS, repository)
-        else:
-            address = self.find_processor(repository) if self.find_processor else None
-            if address is None:
-                where = ("isn't in the module catalog" if self.find_processor else
-                         "can't be found: there's no module catalog (--modules)")
-                raise error_at(f"{text} is a short name, and with no <{REPO}> declared it {where}; "
-                               f"declare <{REPO}> = https://... or give its full address", value)
-        return Processor(name, "repo", address + (f"@{tag}" if tag else ""), tag is not None, line=value.line)
+        if blueprint.PROCESSORS not in self.declared["variable"] and self.find_processor is not None \
+                and not self.find_processor(repository):
+            raise error_at(f"{text}: the catalog of processors (hopper-yard's {blueprint.PROCESSORS}) has "
+                           f"no {repository}; check its name, or give its full address", value)
+        address = self.in_organization(blueprint.PROCESSORS, repository, tag)
+        return Processor(name, "repo", address, tag is not None, line=value.line)
 
     # -- steps ----------------------------------------------------------------------------------
 
-    def in_repo(self, organization: str, repository: str) -> str:
-        """A short name's address in <REPO>: ${REPO}/ORGANIZATION/NAME.git."""
-        base = self.variable(REPO).spelled
-        return f"{base}/{organization}/{repository}" + ("" if repository.endswith(".git") else ".git")
+    def in_organization(self, variable: str, repository: str, tag: str | None) -> str:
+        """A short name's address through its organization's variable:
+        ${PROCESSORS}/filebot.git@v1 (${PROCESSORS:-https://...}/... when the file
+        gives it a default)."""
+        if variable not in self.variables and variable not in self.declared["variable"]:
+            self.variables[variable] = Variable(variable, None, 0, declared=False)
+        spelled = self.variable(variable).spelled
+        return f"{spelled}/{repository.removesuffix('.git')}.git" + (f"@{tag}" if tag else "")
 
     def step(self, token: Token) -> list[str]:
         """A step's words: a declared one's binding (to another step, or to a source),
@@ -344,12 +349,7 @@ class Resolver:
         short = SHORT_NAME.fullmatch(text)
         if text.startswith("/") or short is None:
             return [text]
-        if REPO not in self.declared["variable"]:
-            raise error_at(f"{text} is a postprocessor's short name: declare <{REPO}> = https://... "
-                           f"(its {blueprint.POSTPROCESSORS} organization's server) or give its "
-                           "full address", name)
-        address = self.in_repo(blueprint.POSTPROCESSORS, short["name"])
-        return [address + (f"@{short['tag']}" if short["tag"] else "")]
+        return [self.in_organization(blueprint.POSTPROCESSORS, short["name"], short["tag"])]
 
     # -- hoppers --------------------------------------------------------------------------------
 

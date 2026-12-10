@@ -7,7 +7,7 @@ env   stack.env
 @filebot = filebot
 @ebook   = ebook
 @beets   = beets
-+calibre_add = http://gitea.home.lan/hopper-postprocessor/calibre-add.git
++calibre_add = calibre-add
 
 @filebot_tmdb = @filebot(TheMovieDB "{ny} {vf}" --file-filter "f.video && minutes >= 3")
 @filebot_tvdb = @filebot(TheTVDB "{n}/{n} - {s00e00} - {t}" --file-filter "f.video && minutes >= 3")

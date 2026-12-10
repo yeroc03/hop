@@ -29,7 +29,7 @@ services:
       HOPPER_INPUT: ${TV:-/volume2/tv}/_download
       HOPPER_OUTPUT: ${TV:-/volume2/tv}/sorted
       HOPPER_UNPROCESSED: ${TV:-/volume2/tv}/_retry
-      HOPPER_PROCESS: "http://gitea.home.lan/hopper/filebot.git TheTVDB '{ny}/{n} - {s00e00} - {t}'"
+      HOPPER_PROCESS: "${PROCESSORS}/filebot.git TheTVDB '{ny}/{n} - {s00e00} - {t}'"
       HOPPER_POSTPROCESS: |-
         cleanup *.nfo *.sfv *.srr *.url *.lnk *.exe *.md5 *.par2 Thumbs.db .DS_Store *.txt *.jpg *.jpeg *.png *.srt *.sub *.idx *sample.* *sample/** *trailer.* *trailer/**;
         jellyfin;
@@ -51,7 +51,7 @@ services:
       HOPPER_INPUT: ${TV:-/volume2/tv}/_retry
       HOPPER_OUTPUT: ${TV:-/volume2/tv}/sorted
       HOPPER_UNPROCESSED: ${TV:-/volume2/tv}/_unsorted
-      HOPPER_PROCESS: "http://gitea.home.lan/hopper/filebot.git AniDB '{ny}/{n} - {e} - {t}' --lang en"
+      HOPPER_PROCESS: "${PROCESSORS}/filebot.git AniDB '{ny}/{n} - {e} - {t}' --lang en"
       HOPPER_POSTPROCESS: |-
         delete;
         jellyfin;

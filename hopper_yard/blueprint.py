@@ -43,10 +43,25 @@ DOCKER_SOCKET = "/var/run/docker.sock"
 HOPPER_IMAGE = "hopper"
 WEB_IMAGE = "hopper-web"
 
-# Where the stack's processors and postprocessors are: ${REPO}/hopper-processor/NAME.git.
-REPO_VARIABLE = "REPO"
-PROCESSORS = "hopper-processor"
-POSTPROCESSORS = "hopper-postprocessor"
+# Where the stack's processors and postprocessors are: two stack variables, each a
+# Gitea organization's address (PROCESSORS=http://gitea.home.lan/hopper-processor),
+# the names hopper-yard's own settings for its catalogs take too. A source from one
+# is written through its variable: ${PROCESSORS}/filebot.git@v1.3.
+PROCESSORS = "PROCESSORS"
+POSTPROCESSORS = "POSTPROCESSORS"
+THROUGH_VARIABLE = re.compile(r"\$\{(?P<variable>[A-Z][A-Z0-9_]*)\}/(?P<name>[A-Za-z0-9._-]+?)(\.git)?/?")
+
+
+def in_organization(variable: str, name: str, ref: str | None = None) -> str:
+    """A repository's address through its organization's variable: ${PROCESSORS}/filebot.git@v1."""
+    return f"${{{variable}}}/{name}.git" + (f"@{ref}" if ref else "")
+
+
+def organization_of(address: str | None) -> tuple[str, str] | None:
+    """(variable, name) for an address written through an organization's variable
+    (${PROCESSORS}/filebot.git: PROCESSORS, filebot); None for any other."""
+    found = THROUGH_VARIABLE.fullmatch(address or "")
+    return (found["variable"], found["name"]) if found else None
 
 # What a hopper (and the group's web UI) reads from the stack's env file, beside
 # its HOPPER_ settings: (name, what it's for, needed, secret).
@@ -121,7 +136,7 @@ def read_postprocess(text: str | None) -> tuple[contract.Command, ...]:
 
 
 # Compose fills in its variables before hopper sees a setting, so a source in the file
-# can start with one (${REPO}/hopper-processor/filebot.git): read as what it stands for,
+# can start with one (${PROCESSORS}/filebot.git): read as what it stands for,
 # an address when what follows is a repository's (.git), else a path, and then
 # written back as it was.
 COMPOSE_VARIABLE = re.compile(r"\$\{[^}]*\}|\$[A-Za-z_][A-Za-z0-9_]*")
