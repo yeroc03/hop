@@ -52,6 +52,21 @@ def quote(word: str) -> str:
     return '"' + word.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
+SHORT_REF = re.compile(r"[A-Za-z0-9._+-]+")
+
+
+def source_as_hop(source: str, variable: str) -> str:
+    """A source as hop declares it: a short name (filebot:v1) for a repository in
+    its organization, written through the variable (${PROCESSORS}/filebot.git@v1),
+    which is what a short name compiles to; else the source itself, quoted."""
+    last = source.rsplit("/", 1)[-1]
+    address, ref = source.rsplit("@", 1) if "@" in last else (source, "")
+    found = blueprint.organization_of(address)
+    if found and found[0] == variable and (not ref or SHORT_REF.fullmatch(ref)):
+        return found[1] + (f":{ref}" if ref else "")
+    return quote(source)
+
+
 def slug(text: str) -> str:
     """A name in hop: lower case letters, digits and _."""
     return re.sub(r"_+", "_", re.sub(r"[^a-z0-9]+", "_", text.lower())).strip("_") or "x"
@@ -97,8 +112,10 @@ class Printer:
             out += [f"${name} = {value}" for name, value in self.declared_folders]
         if self.processors or self.steps:
             out += ["", "// processors and postprocessors"]
-            out += [f"@{name} = {quote(source)}" for source, name in self.processors.items()]
-            out += [f"+{name} = {quote(source)}" for source, name in self.steps.items()]
+            out += [f"@{name} = {source_as_hop(source, blueprint.PROCESSORS)}"
+                    for source, name in self.processors.items()]
+            out += [f"+{name} = {source_as_hop(source, blueprint.POSTPROCESSORS)}"
+                    for source, name in self.steps.items()]
         out += ["", "// hoppers", *hoppers, "", "// graph", *graph]
         if self.unsaid:
             out += ["", "// not said in hop (the compose file has them):"]

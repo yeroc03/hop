@@ -195,7 +195,7 @@ class ConnectTests(unittest.TestCase):
         edits.fan_out(stack, "filter", "movies")
         self.assertEqual(stack.hopper("movies").input, f"{PASS}/filter/movies")
 
-    def test_fan_out_gives_a_splitter_with_no_module_move_rules_into_its_branches(self):
+    def test_fan_out_gives_a_splitter_with_no_processor_move_rules_into_its_branches(self):
         stack = edits.new_stack("films", "films.yaml")
         edits.add_hopper(stack, "split", MOVIES, input=f"{MOVIES}/_download")
         edits.add_hopper(stack, "movies", MOVIES, output=f"{MOVIES}/sorted")
@@ -218,8 +218,8 @@ class ConnectTests(unittest.TestCase):
         edits.fan_out(stack, "filter", "movies")
         self.assertEqual(stack.hopper("filter").process, 'move\n"" movies/{name}')
 
-    def test_fan_out_leaves_a_module_alone(self):
-        # A module may name files itself: you have a plan for it.
+    def test_fan_out_leaves_a_processor_alone(self):
+        # A processor may name files itself: you have a plan for it.
         stack = movies_stack()
         edits.change_hopper(stack, "filter", {"process": "http://gitea/hopper/sorter.git --sort"})
         edits.add_hopper(stack, "shorts", MOVIES)

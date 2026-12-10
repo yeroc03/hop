@@ -136,7 +136,7 @@ services:
       HOPPER_OUTPUT: ${PHOTOS:-/volume2/photos}/_to_date
       HOPPER_UNPROCESSED: ${PHOTOS:-/volume2/photos}/_unsorted
       HOPPER_WORKSPACE: ${PHOTOS:-/volume2/photos}/.hopper/dedupe
-      HOPPER_PROCESS: http://gitea.home.lan/hopper/czkawka.git@v0.4
+      HOPPER_PROCESS: ${PROCESSORS}/czkawka.git@v0.4
       HOPPER_POSTPROCESS: delete
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
@@ -156,7 +156,7 @@ services:
       HOPPER_OUTPUT: ${PHOTOS:-/volume2/photos}/_to_date
       HOPPER_UNPROCESSED: ${PHOTOS:-/volume2/photos}/_unsorted
       HOPPER_WORKSPACE: ${PHOTOS:-/volume2/photos}/.hopper/encode
-      HOPPER_PROCESS: http://gitea.home.lan/hopper/ffmpeg.git@v1.0 -c:v libx265 -crf 24 -c:a aac
+      HOPPER_PROCESS: ${PROCESSORS}/ffmpeg.git@v1.0 -c:v libx265 -crf 24 -c:a aac
       HOPPER_POSTPROCESS: delete
       FFMPEG_CPUS: '2'
     volumes:

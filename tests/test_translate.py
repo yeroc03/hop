@@ -130,12 +130,12 @@ class ReadingTests(unittest.TestCase):
         self.assertEqual((stack.name, stack.file, stack.web_ui), ("media", "media.yaml", "web-ui"))
         movies = stack.hopper("movies")
         self.assertEqual(movies.service, "movies")
-        self.assertEqual(movies.process, 'http://gitea.home.lan/hopper/filebot.git TheMovieDB "{ny} {vf}" '
+        self.assertEqual(movies.process, '${PROCESSORS}/filebot.git TheMovieDB "{ny} {vf}" '
                                          '--file-filter "f.video && minutes >= 3" -non-strict')
         self.assertEqual(movies.arguments, ["TheMovieDB", "{ny} {vf}", "--file-filter",
                                             "f.video && minutes >= 3", "-non-strict"])
         self.assertEqual(movies.steps, [["cleanup"], ["notify"], ["jellyfin"]])
-        self.assertEqual(movies.module, "http://gitea.home.lan/hopper/filebot.git (unpinned)")
+        self.assertEqual(movies.processor, "${PROCESSORS}/filebot.git (unpinned)")
 
 
 if __name__ == "__main__":

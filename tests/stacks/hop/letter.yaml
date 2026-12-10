@@ -28,7 +28,7 @@ services:
       HOPPER_NAME: envelope
       HOPPER_INPUT: ${LETTER:-/home/user/Documents}/letters
       HOPPER_OUTPUT: ${LETTER:-/home/user/Documents}/mailed
-      HOPPER_PROCESS: http://gitea.home.lan/hopper/envelope.git
+      HOPPER_PROCESS: ${PROCESSORS}/envelope.git
       HOPPER_POSTPROCESS: delete
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock

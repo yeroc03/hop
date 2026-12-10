@@ -127,7 +127,7 @@ def _circles_from(start: str, feeds: dict[str, list[str]]) -> list[list[str]]:
 
 def own_path(stack: Stack) -> list[Problem]:
     """Each share is mounted at its own path (/volume2/movies:/volume2/movies):
-    modules hand job folders' paths to tool containers, which Docker reads on
+    processors hand job folders' paths to tool containers, which Docker reads on
     the NAS, and deploy makes a hopper's folders only inside such a share. A
     share mounted under another name (/volume2/movies:/movies) is said so here,
     before deploying, rather than as "no share"."""
@@ -214,7 +214,7 @@ def move_rules(stack: Stack) -> list[Problem]:
     """hopper's move (copy, rename) does what the board shows: a rule with no
     globs yet ("" matches nothing: written for you to fill in) places nothing,
     and a splitter's rules put every file into a branch a hopper watches, never
-    loose in its output, where no hopper would take it. A module's own naming
+    loose in its output, where no hopper would take it. A processor's own naming
     can't be read from here, so only move is looked at."""
     problems = []
     folders = stack.folders()

@@ -29,10 +29,10 @@ services:
       HOPPER_INPUT: /volume2/books/_download
       HOPPER_OUTPUT: /volume2/books/sorted
       HOPPER_UNPROCESSED: /volume2/books/_unsorted
-      HOPPER_PROCESS: http://gitea.home.lan/hopper/ebook.git
+      HOPPER_PROCESS: ${PROCESSORS}/ebook.git
       HOPPER_POSTPROCESS: |-
         cleanup;
-        http://gitea.home.lan/hopper-postprocessor/calibre-add.git;
+        ${POSTPROCESSORS}/calibre-add.git;
         notify
       HOPPER_MAX_FILES: '25'
     volumes:
@@ -52,7 +52,7 @@ services:
       HOPPER_INPUT: /volume2/movies/_download
       HOPPER_OUTPUT: /volume2/movies/sorted
       HOPPER_UNPROCESSED: /volume2/movies/_unsorted
-      HOPPER_PROCESS: "http://gitea.home.lan/hopper/filebot.git TheMovieDB '{ny} {vf}' --file-filter 'f.video && minutes >= 3' -non-strict"
+      HOPPER_PROCESS: "${PROCESSORS}/filebot.git TheMovieDB '{ny} {vf}' --file-filter 'f.video && minutes >= 3' -non-strict"
       HOPPER_POSTPROCESS: |-
         cleanup;
         notify;
@@ -75,7 +75,7 @@ services:
       HOPPER_INPUT: /volume2/music/_download
       HOPPER_OUTPUT: /volume2/music/sorted
       HOPPER_UNPROCESSED: /volume2/music/_unsorted
-      HOPPER_PROCESS: http://gitea.home.lan/hopper/beets.git
+      HOPPER_PROCESS: ${PROCESSORS}/beets.git
       HOPPER_POSTPROCESS: |-
         cleanup;
         notify
@@ -97,7 +97,7 @@ services:
       HOPPER_INPUT: /volume2/tv/_download
       HOPPER_OUTPUT: /volume2/tv/sorted
       HOPPER_UNPROCESSED: /volume2/tv/_unsorted
-      HOPPER_PROCESS: "http://gitea.home.lan/hopper/filebot.git TheTVDB '{n}/{n} - {s00e00} - {t}' --file-filter 'f.video && minutes >= 3'"
+      HOPPER_PROCESS: "${PROCESSORS}/filebot.git TheTVDB '{n}/{n} - {s00e00} - {t}' --file-filter 'f.video && minutes >= 3'"
       HOPPER_POSTPROCESS: |-
         cleanup;
         notify;

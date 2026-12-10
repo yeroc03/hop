@@ -76,18 +76,18 @@ class FolderTests(unittest.TestCase):
 
 class HopperTests(unittest.TestCase):
 
-    def test_modules(self):
+    def test_processors(self):
         chain = read_stack(stack_text("made/chain.yaml"))
-        self.assertEqual(chain.hopper("encode").module, "http://gitea.home.lan/hopper/ffmpeg.git@v1.0")
-        self.assertEqual(chain.hopper("filter").module, "hopper's own move")
+        self.assertEqual(chain.hopper("encode").processor, "${PROCESSORS}/ffmpeg.git@v1.0")
+        self.assertEqual(chain.hopper("filter").processor, "hopper's own move")
         self.assertEqual(chain.hopper("filter").arguments, ["*.mkv", "*.mp4"])
         model = read_stack(stack_text("hopper/compose.yaml"))
-        self.assertEqual(model.hopper("movies").module,
-                         "${REPO:?set REPO}/hopper-processor/filebot.git (unpinned)")
+        self.assertEqual(model.hopper("movies").processor,
+                         "${PROCESSORS:?set PROCESSORS}/filebot.git (unpinned)")
         self.assertEqual(model.hopper("movies").runs, "repo")
-        self.assertEqual(Hopper(process="filebot x").module, "unknown ('filebot')")
+        self.assertEqual(Hopper(process="filebot x").processor, "unknown ('filebot')")
         self.assertEqual(Hopper(process="/volume1/dev/tv x").runs, "folder")
-        self.assertEqual((Hopper().runs, Hopper().module), ("unchosen", "hopper's own move"))
+        self.assertEqual((Hopper().runs, Hopper().processor), ("unchosen", "hopper's own move"))
 
     def test_steps(self):
         chain = read_stack(stack_text("made/chain.yaml"))

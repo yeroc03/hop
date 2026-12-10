@@ -13,7 +13,7 @@ services:
       HOPPER_OUTPUT: sorted
       HOPPER_UNPROCESSED: _unsorted
       HOPPER_PROCESS: >-
-        http://gitea.home.lan/hopper/filebot.git TheMovieDB "{ny} {vf}"
+        ${PROCESSORS}/filebot.git TheMovieDB "{ny} {vf}"
         --file-filter "f.video && minutes >= 3"
         -non-strict
       CLEANUP_PATTERNS: >-
