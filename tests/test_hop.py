@@ -22,6 +22,7 @@ from hopper_yard import blueprint, checks, docker, edits
 from hopper_yard.cli import main
 from hopper_yard.compose import ComposeFile
 from hopper_yard.hop import HopError, compile_hop
+from hopper_yard.hop.printer import print_hop
 from hopper_yard.hop.tokens import tokens
 from hopper_yard.templates import next_web_port
 from hopper_yard.model import Mount
@@ -334,6 +335,37 @@ class ProblemTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             done = compiled(HEAD + "#a = (@move)\n$in > #a\n", Path(folder))
         self.assertEqual([m.message.split(":")[0] for m in done.mistakes], ["stack.env isn't there yet"])
+
+
+class PrintingTests(unittest.TestCase):
+    """The printer: a stack as .hop, which compiles back to the same file."""
+
+    def test_every_example_prints_as_hop_that_compiles_to_the_same_file(self):
+        for hop in examples():
+            with self.subTest(hop.name):
+                first = compiled(hop.read_text(), file=hop.name)
+                printed = print_hop(read_stack(first.text), hop.with_suffix(".yaml").name,
+                                    ComposeFile(first.text), env="stack.env")
+                again = compiled(printed, file=hop.name)
+                self.assertEqual(again.text.splitlines()[1:], first.text.splitlines()[1:], printed)
+                self.assertNotIn("not said in hop", printed)
+
+    def test_names_are_made_the_same_way_every_time(self):
+        text = stack_text("nas/media.yaml")
+        printed = print_hop(read_stack(text), "media.yaml", ComposeFile(text))
+        self.assertEqual(printed, print_hop(read_stack(text), "media.yaml", ComposeFile(text)))
+        self.assertIn("$movies_download = $movies(_download)", printed)
+        self.assertIn("+calibre_add = http://gitea.home.lan/hopper-postprocessor/calibre-add.git", printed)
+        self.assertIn('#movies = (@filebot(TheMovieDB "{ny} {vf}" --file-filter "f.video && minutes >= 3" '
+                      "-non-strict) +cleanup +notify +jellyfin CLEANUP_PATTERNS=", printed)
+        self.assertIn("$movies_download > #movies > $movies_sorted 2> $movies_unsorted", printed)
+
+    def test_what_hop_cant_say_is_named(self):
+        text = stack_text("made/fanin.yaml")
+        printed = print_hop(read_stack(text), "fanin.yaml", ComposeFile(text))
+        self.assertIn("// not said in hop", printed)
+        self.assertIn("into/movies several hoppers fill", printed)
+        self.assertNotIn(".hopperyard", printed.split("// not said")[0])
 
 
 class WritingTests(unittest.TestCase):
