@@ -17,6 +17,7 @@ chain folders between hoppers, one namespace per stack
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 
@@ -49,6 +50,10 @@ def without_trailing_slash(path: str) -> str:
     return path.rstrip("/") or ("/" if path.startswith("/") else path)
 
 
+# A path that is one compose variable, perhaps with a default: ${MOVIES:-/volume2/movies}.
+WHOLE_VARIABLE = re.compile(r"\$\{(?P<name>[A-Za-z_][A-Za-z0-9_]*)(?::?[-?](?P<default>[^}]*))?\}")
+
+
 @dataclass(frozen=True)
 class Share:
     """A shared folder on the NAS (/volume2/movies): a band on the board, and the
@@ -57,7 +62,13 @@ class Share:
 
     @property
     def name(self) -> str:
-        return self.path.name
+        """Its last part (movies), read through a compose variable written as the
+        whole path: ${MOVIES:-/volume2/movies} is movies, ${MOVIES} is MOVIES."""
+        found = WHOLE_VARIABLE.fullmatch(str(self.path))
+        if found is None:
+            return self.path.name
+        default = (found["default"] or "").rstrip("/")
+        return PurePosixPath(default).name if default else found["name"]
 
     def holds(self, folder: PurePosixPath) -> bool:
         return folder == self.path or folder.is_relative_to(self.path)
