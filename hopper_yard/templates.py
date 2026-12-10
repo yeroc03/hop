@@ -98,7 +98,7 @@ HOPPER_SERVICE = """\
 
 # The order a new hopper's settings are written in, after HOPPER_NAME.
 SETTING_ORDER = (blueprint.INPUT, blueprint.OUTPUT, blueprint.UNPROCESSED, blueprint.WORKSPACE,
-                 blueprint.PROCESS_REPO, blueprint.PROCESS, blueprint.POSTPROCESS)
+                 blueprint.PROCESS, blueprint.POSTPROCESS)
 
 
 def add_hopper_service(compose: ComposeFile, hopper: Hopper, setup: Setup = DEFAULT_SETUP) -> None:

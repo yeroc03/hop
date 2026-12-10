@@ -23,7 +23,7 @@ services:
       HOPPER_WORKSPACE: /volume2/books/.hopper/ebooks
       HOPPER_OUTPUT: /volume2/books/sorted
       HOPPER_UNPROCESSED: /volume2/books/_unprocessed
-      HOPPER_PROCESS_REPO: http://gitea.home.lan/hopper/ebook.git
+      HOPPER_PROCESS: http://gitea.home.lan/hopper/ebook.git
     volumes: [/volume1/docker/hopper/fanout/ebooks/data:/data, /volume2/books:/volume2/books]
 
   audiobooks:

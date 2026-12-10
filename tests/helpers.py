@@ -3,7 +3,7 @@
 The stacks in stacks/ are compose files as they sit on disk:
     nas/      the owner's media stack from the NAS: its five files as they are,
               and the five in one file (media.yaml), the shape hopper-yard works with
-    hopper/   hopper's own compose.yaml (at e21893b), with test.env for its variables
+    hopper/   hopper's own compose.yaml (0.8.0's), with test.env for its variables
     made/     made by hand: a chain of three, a fan-out, a fan-in, a broken pipe,
               and YAML that trips up writers (awkward.yaml)
 """

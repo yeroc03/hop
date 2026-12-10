@@ -47,8 +47,7 @@ services:
       HOPPER_INPUT: ${MOVIES:-/volume2/movies}/_encode
       HOPPER_OUTPUT: ${MOVIES:-/volume2/movies}/_staged
       HOPPER_UNPROCESSED: ${MOVIES:-/volume2/movies}/_unsorted
-      HOPPER_PROCESS_REPO: http://gitea.home.lan/hopper/ffmpeg.git@v1.0
-      HOPPER_PROCESS: ". '-c:v libx265 -crf 22 -c:a copy'"
+      HOPPER_PROCESS: "http://gitea.home.lan/hopper/ffmpeg.git@v1.0 '-c:v libx265 -crf 22 -c:a copy'"
       HOPPER_POSTPROCESS: delete
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
@@ -67,8 +66,7 @@ services:
       HOPPER_INPUT: ${MOVIES:-/volume2/movies}/_staged
       HOPPER_OUTPUT: ${MOVIES:-/volume2/movies}/sorted
       HOPPER_UNPROCESSED: ${MOVIES:-/volume2/movies}/_unsorted
-      HOPPER_PROCESS_REPO: http://gitea.home.lan/hopper/filebot.git@v1.0
-      HOPPER_PROCESS: ". TheMovieDB '{ny} {vf}'"
+      HOPPER_PROCESS: "http://gitea.home.lan/hopper/filebot.git@v1.0 TheMovieDB '{ny} {vf}'"
       HOPPER_POSTPROCESS: |-
         delete;
         cleanup;

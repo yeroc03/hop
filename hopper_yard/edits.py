@@ -62,7 +62,7 @@ def name_stack(stack: Stack, name: str) -> None:
 
 def add_hopper(stack: Stack, name: str, share: str, input: str | None = None,
                output: str | None = None, unprocessed: str | None = None,
-               process: str | None = None, process_repo: str | None = None,
+               process: str | None = None,
                postprocess: str | None = None, setup: Setup = DEFAULT_SETUP) -> Hopper:
     """Add a hopper to the stack, in a share (its band on the board).
 
@@ -81,7 +81,7 @@ def add_hopper(stack: Stack, name: str, share: str, input: str | None = None,
         raise EditError(f"{input} isn't in the share {share}")
 
     hopper = Hopper(name=name, input=input, output=output, unprocessed=unprocessed,
-                    process=process, process_repo=process_repo, postprocess=postprocess,
+                    process=process, postprocess=postprocess,
                     service=name)
     hopper.mounts = [Mount(blueprint.DOCKER_SOCKET, blueprint.DOCKER_SOCKET),
                      Mount(templates.data_folder(setup, stack.name, name), blueprint.DATA_DIR),
@@ -97,7 +97,7 @@ def remove_hopper(stack: Stack, name: str) -> None:
 
 # The settings a hopper's form can change. Not its name: its service, its data
 # folder and its job history are named after it.
-CHANGEABLE = ("input", "output", "unprocessed", "workspace", "process", "process_repo", "postprocess")
+CHANGEABLE = ("input", "output", "unprocessed", "workspace", "process", "postprocess")
 
 
 def change_hopper(stack: Stack, name: str, changes: dict[str, str | None]) -> None:
@@ -222,8 +222,7 @@ def deletes(taker: Hopper) -> str | None:
         return None                         # hopper couldn't read them: left as written
     if steps and any(step[:1] == [blueprint.DELETE_STEP] for step in steps):
         return None
-    mounted = any(mount.target == blueprint.POSTPROCESS_DIR for mount in taker.mounts)
-    taker.postprocess = blueprint.with_step(taker.postprocess, blueprint.DELETE_STEP, mounted)
+    taker.postprocess = blueprint.with_step(taker.postprocess, blueprint.DELETE_STEP)
     return f"{taker.name} deletes what it takes from {taker.input_folder.parent.name}/{taker.input_folder.name}"
 
 
@@ -249,18 +248,18 @@ def branch_rules(stack: Stack, feeder: Hopper) -> str | None:
         "" ebooks/{name}
         "" comics/{name}
 
-    Only for a splitter with no module of its own: none chosen yet, or hopper's
-    none (which places nothing, so can't fill a branch), get these rules;
-    hopper's move, copy or rename keeps its rules and gains one for each branch
-    no rule goes to yet. A module (from git or mounted) is left as it is: you
-    may have a plan for it (it may name files itself). Returns what was
-    written, in words, or None."""
+    Only for a splitter with no processor of its own: none chosen yet, or
+    hopper's none (which places nothing, so can't fill a branch), get these
+    rules; hopper's move, copy or rename keeps its rules and gains one for each
+    branch no rule goes to yet. A processor from a repository or a folder is
+    left as it is: you may have a plan for it (it may name files itself).
+    Returns what was written, in words, or None."""
     names = branches(stack, feeder)
     if not names:
         return None
     kind, words = feeder.runs, feeder.words
     first = words[0] if words else ""
-    if kind == "unchosen" or (kind == "built-in" and first in blueprint.NONE_WORDS):
+    if kind == "unchosen" or (kind == "built-in" and first == blueprint.NONE):
         word, rules = "move", []
     elif kind == "built-in" and first in blueprint.MOVE_WORDS:
         word, rules = first, blueprint.move_rules(words[1:])

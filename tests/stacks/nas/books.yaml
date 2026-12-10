@@ -13,12 +13,11 @@ services:
       HOPPER_OUTPUT: sorted
       HOPPER_UNPROCESSED: _unsorted
       HOPPER_MAX_FILES: "25"
-      HOPPER_PROCESS_REPO: http://gitea.home.lan/hopper/ebook.git
-      HOPPER_PROCESS: .
+      HOPPER_PROCESS: http://gitea.home.lan/hopper/ebook.git
       HOPPER_POSTPROCESS: >-
         cleanup;
-        calibre-add;
-        gotify;
+        http://gitea.home.lan/hopper-postprocessor/calibre-add.git;
+        notify;
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - /volume1/docker/hopper/media/books/data:/data

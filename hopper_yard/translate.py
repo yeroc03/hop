@@ -44,7 +44,6 @@ def read_hopper(compose: ComposeFile, service: str, environment: dict) -> Hopper
         unprocessed=setting(blueprint.UNPROCESSED),
         workspace=setting(blueprint.WORKSPACE),
         process=setting(blueprint.PROCESS),
-        process_repo=setting(blueprint.PROCESS_REPO),
         postprocess=setting(blueprint.POSTPROCESS),
         service=service,
         mounts=[Mount(source, target) for source, target in compose.volumes(service)],

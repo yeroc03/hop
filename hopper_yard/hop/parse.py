@@ -228,9 +228,7 @@ class Statement:
     def value_of(self, name: Token) -> Call | Token:
         """The right side of a module's, step's or folder's declaration."""
         token = self.peek()
-        if token.kind == "word":
-            if name.kind == "step":
-                raise error_at(f"a step is bound from another: {name.raw} = +cleanup(*.nfo)", token)
+        if token.kind == "word":            # a source: a processor's, or a postprocessor's
             return self.take()
         if token.kind == "variable":
             if name.kind != "folder":

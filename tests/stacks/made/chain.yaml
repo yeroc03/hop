@@ -31,7 +31,7 @@ services:
       HOPPER_OUTPUT: /volume2/movies/.hopperyard/chain/pass/encode
       HOPPER_UNPROCESSED: /volume2/movies/_unsorted
       HOPPER_WORKSPACE: /volume2/movies/.hopper/encode
-      HOPPER_PROCESS_REPO: http://gitea.home.lan/hopper/ffmpeg.git@v1.0
+      HOPPER_PROCESS: http://gitea.home.lan/hopper/ffmpeg.git@v1.0
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - /volume1/docker/hopper/chain/encode/data:/data
@@ -45,8 +45,7 @@ services:
       HOPPER_OUTPUT: /volume2/movies/sorted
       HOPPER_UNPROCESSED: /volume2/movies/_unsorted
       HOPPER_WORKSPACE: /volume2/movies/.hopper/movies
-      HOPPER_PROCESS_REPO: http://gitea.home.lan/hopper/filebot.git@v1.3
-      HOPPER_PROCESS: '. TheMovieDB "{ny} {vf}"'
+      HOPPER_PROCESS: 'http://gitea.home.lan/hopper/filebot.git@v1.3 TheMovieDB "{ny} {vf}"'
       HOPPER_POSTPROCESS: cleanup; notify; jellyfin
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock

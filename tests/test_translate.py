@@ -17,8 +17,7 @@ NEW_VALUES = {
     blueprint.OUTPUT: ("output", "/volume9/changed/out"),
     blueprint.UNPROCESSED: ("unprocessed", "/volume9/changed/aside"),
     blueprint.WORKSPACE: ("workspace", "/volume9/.hopper/changed"),
-    blueprint.PROCESS: ("process", "copy *.changed"),
-    blueprint.PROCESS_REPO: ("process_repo", "http://gitea.home.lan/hopper/changed.git@v9"),
+    blueprint.PROCESS: ("process", "http://gitea.home.lan/hopper/changed.git@v9 --changed"),
     blueprint.POSTPROCESS: ("postprocess", "notify changed"),
 }
 
@@ -73,7 +72,7 @@ class OneChangeTests(unittest.TestCase):
             stack = read_stack(text)
             for hopper in stack.hoppers:
                 if hopper.process:
-                    hopper.process = shlex.join(blueprint.split_process(hopper.process))
+                    hopper.process = shlex.join(blueprint.read_process(hopper.process).words)
                 if hopper.postprocess:
                     hopper.postprocess = "\n".join(shlex.join(step) for step in hopper.steps)
             with self.subTest(file=str(file.relative_to(STACKS))):
@@ -89,11 +88,11 @@ class OneChangeTests(unittest.TestCase):
     def test_a_block_setting_changed_keeps_the_rest(self):
         text = stack_text("nas/media.yaml")
         stack = read_stack(text)
-        stack.hopper("movies").postprocess = "cleanup; notify; jellyfin"
+        stack.hopper("movies").postprocess = "cleanup; jellyfin"
         removed, added = changed_lines(text, write_stack(stack))
-        self.assertEqual(added, ["      HOPPER_POSTPROCESS: cleanup; notify; jellyfin"])
+        self.assertEqual(added, ["      HOPPER_POSTPROCESS: cleanup; jellyfin"])
         self.assertEqual(removed, ["      HOPPER_POSTPROCESS: >-", "        cleanup;",
-                                   "        gotify;", "        jellyfin"])
+                                   "        notify;", "        jellyfin"])
 
 
 class StackLevelTests(unittest.TestCase):
@@ -122,7 +121,7 @@ class ReadingTests(unittest.TestCase):
         stack = read_stack(stack_text("hopper/compose.yaml"))
         self.assertEqual([h.name for h in stack.hoppers], ["movies", "tv", "music", "books"])
         self.assertEqual(stack.web_ui, "ui")
-        self.assertEqual(stack.other_services, ["hopper-image", "hopper-web-image"])
+        self.assertEqual(stack.other_services, [])
         awkward = read_stack(stack_text("made/awkward.yaml"))
         self.assertEqual(awkward.other_services, ["orphan"])
 
@@ -131,11 +130,11 @@ class ReadingTests(unittest.TestCase):
         self.assertEqual((stack.name, stack.file, stack.web_ui), ("media", "media.yaml", "web-ui"))
         movies = stack.hopper("movies")
         self.assertEqual(movies.service, "movies")
-        self.assertEqual(movies.process,
-                         '. TheMovieDB "{ny} {vf}" --file-filter "f.video && minutes >= 3" -non-strict')
+        self.assertEqual(movies.process, 'http://gitea.home.lan/hopper/filebot.git TheMovieDB "{ny} {vf}" '
+                                         '--file-filter "f.video && minutes >= 3" -non-strict')
         self.assertEqual(movies.arguments, ["TheMovieDB", "{ny} {vf}", "--file-filter",
                                             "f.video && minutes >= 3", "-non-strict"])
-        self.assertEqual(movies.steps, [["cleanup"], ["gotify"], ["jellyfin"]])
+        self.assertEqual(movies.steps, [["cleanup"], ["notify"], ["jellyfin"]])
         self.assertEqual(movies.module, "http://gitea.home.lan/hopper/filebot.git (unpinned)")
 
 

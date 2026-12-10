@@ -12,9 +12,8 @@ services:
       HOPPER_INPUT: /volume2/tv/_download
       HOPPER_OUTPUT: sorted
       HOPPER_UNPROCESSED: _unsorted
-      HOPPER_PROCESS_REPO: http://gitea.home.lan/hopper/filebot.git
       HOPPER_PROCESS: >-
-        . TheTVDB "{n}/{n} - {s00e00} - {t}"
+        http://gitea.home.lan/hopper/filebot.git TheTVDB "{n}/{n} - {s00e00} - {t}"
         --file-filter "f.video && minutes >= 3"
       CLEANUP_PATTERNS: >-
         *.nfo *.sfv *.srr *.url *.lnk *.exe *.md5 *.par2 Thumbs.db .DS_Store
@@ -22,7 +21,7 @@ services:
         *sample.* *sample/** *trailer.* *trailer/**
       HOPPER_POSTPROCESS: >-
         cleanup;
-        gotify;
+        notify;
         jellyfin
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock

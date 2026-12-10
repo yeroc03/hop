@@ -52,10 +52,12 @@ def command(words: list[str]) -> str:
 
 def steps_setting(steps: list[list[str]]) -> str | None:
     """HOPPER_POSTPROCESS for these steps: one a line, as the owner writes them;
-    unset when there are none (hopper then runs what's in /postprocess)."""
+    unset when there are none. A source is written as it is (it may hold ${REPO});
+    only the arguments' $ are doubled."""
     if not steps:
         return None
-    return for_compose(";\n".join(command(words) for words in steps))
+    return ";\n".join(" ".join([blueprint.quote(words[0]), for_compose(command(words[1:]))]).rstrip()
+                       for words in steps)
 
 
 def build(names: Names, facts: Facts, file: str, setup: Setup = DEFAULT_SETUP) -> Built:
@@ -102,14 +104,13 @@ class Builder:
             raise self.fail(f"#{hopper.name} works in no share: none of its folders, nor its feeders', "
                             "is named. Give the first hopper an input ($folder > #hopper)",
                             hopper.line, hopper.column)
-        process, repo = self.module(hopper.module)
         try:
-            made = edits.add_hopper(self.stack, hopper.name, share, process=process, process_repo=repo,
+            made = edits.add_hopper(self.stack, hopper.name, share, process=self.process(hopper.module),
                                     postprocess=steps_setting(hopper.steps), setup=self.setup)
         except EditError as error:
             raise self.fail(str(error), hopper.line, hopper.column) from None
-        if hopper.module.kind == "folder":
-            made.mounts.append(Mount(hopper.module.source, blueprint.PROCESS_DIR))
+        for source in self.folder_sources(hopper):          # code you're working on, at its own path
+            made.mounts.append(Mount(source, source))
         for folder in self.folders_of(plan):
             if not any(mount.source == folder.root and mount.target == folder.root for mount in made.mounts):
                 made.mounts.append(Mount(folder.root, folder.root))     # checks.one_share says so
@@ -129,14 +130,21 @@ class Builder:
         found = [plan.input, plan.output, plan.aside] + [rule.folder for rule in plan.rules]
         return [folder for folder in found if folder is not None]
 
-    def module(self, module: Module) -> tuple[str, str | None]:
-        """HOPPER_PROCESS and HOPPER_PROCESS_REPO for a module."""
+    def process(self, module: Module) -> str:
+        """HOPPER_PROCESS for a processor: its source, then its arguments. The source
+        is written as it is (it may hold ${REPO}); only the arguments' $ are doubled."""
         if module.kind == "move":
-            return "move", None                 # phase 4 writes its rules
+            return "move"                       # phase 4 writes its rules
         if module.kind == "none":
-            return for_compose(command(["none", *module.arguments])), None
-        process = for_compose(command([".", *module.arguments]))
-        return process, (module.source if module.kind == "repo" else None)
+            return for_compose(command(["none", *module.arguments]))
+        arguments = for_compose(command(module.arguments))
+        return " ".join(part for part in (module.source, arguments) if part)
+
+    def folder_sources(self, hopper) -> list[str]:
+        """The folders and files its code comes from, named by their paths."""
+        found = [hopper.module.source] if hopper.module.kind == "folder" else []
+        found += [step[0] for step in hopper.steps if step and step[0].startswith("/")]
+        return found
 
     # -- phase 2: the folders the graph names ---------------------------------------------------
 

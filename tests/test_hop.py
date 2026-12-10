@@ -24,7 +24,9 @@ from hopper_yard.compose import ComposeFile
 from hopper_yard.hop import HopError, compile_hop
 from hopper_yard.hop.tokens import tokens
 from hopper_yard.templates import next_web_port
+from hopper_yard.model import Mount
 from hopper_yard.translate import read_stack, write_stack
+from hopper import contract
 
 HOP = STACKS / "hop"
 FAKE_DOCKER = Path(__file__).resolve().parent / "bin" / "docker"
@@ -338,23 +340,31 @@ class WritingTests(unittest.TestCase):
 
     def test_an_argument_reaches_hopper_as_written(self):
         """Four layers of quoting: .hop's, hopper's split, YAML, compose's $."""
-        text = HEAD + "@m = /modules/m\n#a = (@m(\"it's $5 {n}\" plain) EXTRA=\"a $b\" +stash.py(\"x y\"))\n" \
-                      "$in > #a\n"
+        text = HEAD + "@m = /modules/m\n+stash = /steps/stash.py\n" \
+                      "#a = (@m(\"it's $5 {n}\" plain) EXTRA=\"a $b\" +stash(\"x y\"))\n$in > #a\n"
         environment = ComposeFile(compiled(text).text).environment("a")
         as_compose_gives = {name: value.replace("$$", "$") for name, value in environment.items()}
-        self.assertEqual(blueprint.split_process(as_compose_gives["HOPPER_PROCESS"]), [".", "it's $5 {n}", "plain"])
-        self.assertEqual(blueprint.split_steps(as_compose_gives["HOPPER_POSTPROCESS"]), [["stash.py", "x y"]])
+        self.assertEqual(contract.read_process(as_compose_gives["HOPPER_PROCESS"]).words,
+                         ["/modules/m", "it's $5 {n}", "plain"])
+        self.assertEqual([step.words for step in contract.read_postprocess(as_compose_gives["HOPPER_POSTPROCESS"])],
+                         [["/steps/stash.py", "x y"]])
         self.assertEqual(as_compose_gives["EXTRA"], "a $b")
 
     def test_modules_from_repo_from_a_url_and_from_a_folder(self):
-        text = HEAD + "<REPO> = https://github.com/yeroc03\n@f = hopper-filebot:v1.0\n" \
-                      "@u = https://example.org/x.git@v2\n@m = ./modules/m\n" \
-                      "#a = (@f)\n#b = (@u)\n#c = (@m)\n$in > #a | #b | #c\n"
+        text = HEAD + "<REPO> = https://gitea.home.lan\n@f = filebot:v1.0\n" \
+                      "@u = https://example.org/x.git@v2\n@m = /volume1/docker/hopper/dev/m\n" \
+                      "+p = print:v1\n#a = (@f +p)\n#b = (@u)\n#c = (@m)\n$in > #a | #b | #c\n"
         stack = compiled(text).stack
-        self.assertEqual(stack.hopper("a").process_repo,
-                         "${REPO:-https://github.com/yeroc03}/hopper-filebot.git@v1.0")
-        self.assertEqual(stack.hopper("b").process_repo, "https://example.org/x.git@v2")
-        self.assertEqual((stack.hopper("c").process_repo, stack.hopper("c").runs), (None, "mounted"))
+        self.assertEqual(stack.hopper("a").process,
+                         "${REPO:-https://gitea.home.lan}/hopper-processor/filebot.git@v1.0")
+        self.assertEqual(stack.hopper("a").postprocess,
+                         "${REPO:-https://gitea.home.lan}/hopper-postprocessor/print.git@v1")
+        self.assertEqual((stack.hopper("b").process, stack.hopper("b").runs), ("https://example.org/x.git@v2", "repo"))
+        c = stack.hopper("c")
+        self.assertEqual((c.process, c.runs), ("/volume1/docker/hopper/dev/m", "folder"))
+        self.assertIn(Mount("/volume1/docker/hopper/dev/m", "/volume1/docker/hopper/dev/m"), c.mounts)
+        self.assertNotIn("/volume1/docker/hopper/dev/m", [str(share.path) for share in c.shares])
+        self.assertIn("is an absolute path", errors(HEAD + "@m = ./m\n#a = (@m)\n$in > #a\n")[0])
 
     def test_bindings_add_their_arguments_in_order(self):
         text = HEAD + "@f = filebot:v1\n@g = @f(A \"b c\")\n+j = +cleanup(*.nfo)\n" \

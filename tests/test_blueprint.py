@@ -1,8 +1,9 @@
-"""blueprint: hopper's rules, as copied into hopper-yard."""
+"""blueprint: hopper's rules, as hopper-yard needs them (around hopper's contract)."""
 import unittest
 
 from helpers import stack_files
 from hopper_yard import blueprint
+from hopper.contract import ContractError
 from hopper_yard.blueprint import INPUT, NAME, OUTPUT, POSTPROCESS, PROCESS, UNPROCESSED, WORKSPACE
 from hopper_yard.translate import read_stack
 
@@ -15,7 +16,7 @@ class FillInDefaultsTests(unittest.TestCase):
         self.assertEqual(uses[OUTPUT], "/volume2/movies/processed")
         self.assertEqual(uses[UNPROCESSED], "/volume2/movies/_unprocessed")
         self.assertEqual(uses[WORKSPACE], "/volume2/movies/.hopper/movies")
-        self.assertEqual(uses[PROCESS], ".")
+        self.assertEqual(uses[PROCESS], "move")                   # every file, as it arrived
 
     def test_a_relative_folder_sits_beside_the_input(self):
         uses = blueprint.fill_in_defaults({INPUT: "/volume2/movies/_download", OUTPUT: "sorted",
@@ -50,32 +51,25 @@ class FillInDefaultsTests(unittest.TestCase):
 
 class SplittingTests(unittest.TestCase):
 
-    def test_steps_are_shell_command_lines(self):
-        self.assertEqual(blueprint.split_steps('cleanup "*.nfo" "*.txt"; notify problems'),
-                         [["cleanup", "*.nfo", "*.txt"], ["notify", "problems"]])
-
-    def test_new_lines_separate_steps_and_a_trailing_semicolon_is_nothing(self):
-        self.assertEqual(blueprint.split_steps("cleanup\ncalibre-add\nnotify\n"),
-                         [["cleanup"], ["calibre-add"], ["notify"]])
-        self.assertEqual(blueprint.split_steps("cleanup; calibre-add; gotify;"),   # >- folded, as on the NAS
-                         [["cleanup"], ["calibre-add"], ["gotify"]])
-
-    def test_process_is_one_command_and_new_lines_are_spaces(self):
-        self.assertEqual(blueprint.split_process('. TheMovieDB "{ny} {vf}"\n-non-strict'),
-                         [".", "TheMovieDB", "{ny} {vf}", "-non-strict"])
-
-    def test_process_that_hopper_couldnt_read(self):
-        with self.assertRaises(ValueError):
-            blueprint.split_process("move; copy")
-        with self.assertRaises(ValueError):
-            blueprint.split_process('move "unclosed')
+    def test_the_settings_are_read_as_hopper_reads_them(self):
+        steps = blueprint.read_postprocess('cleanup "*.nfo" "*.txt"; notify problems')
+        self.assertEqual([step.words for step in steps], [["cleanup", "*.nfo", "*.txt"], ["notify", "problems"]])
+        folded = blueprint.read_postprocess("cleanup; https://g/hopper-postprocessor/calibre-add.git; notify;")
+        self.assertEqual([step.name for step in folded], ["cleanup", "calibre-add", "notify"])
+        self.assertEqual(blueprint.read_postprocess(None), ())
+        command = blueprint.read_process('https://g/hopper-processor/filebot.git@v1 TheMovieDB "{ny} {vf}"\n-non-strict')
+        self.assertEqual((command.name, command.arguments), ("filebot", ("TheMovieDB", "{ny} {vf}", "-non-strict")))
+        for unreadable in ("move; copy", 'move "unclosed', ". TheMovieDB"):
+            with self.subTest(unreadable), self.assertRaises(ContractError):
+                blueprint.read_process(unreadable)
 
 
 class SameMeaningTests(unittest.TestCase):
 
     def test_process_compares_words_not_quoting(self):
-        self.assertTrue(blueprint.same_meaning(PROCESS, '. TheMovieDB "{ny} {vf}"', ". TheMovieDB '{ny} {vf}'"))
-        self.assertFalse(blueprint.same_meaning(PROCESS, ". a b", ". a 'b c'"))
+        self.assertTrue(blueprint.same_meaning(PROCESS, '/x/filebot TheMovieDB "{ny} {vf}"',
+                                               "/x/filebot TheMovieDB '{ny} {vf}'"))
+        self.assertFalse(blueprint.same_meaning(PROCESS, "/x/a a b", "/x/a a 'b c'"))
 
     def test_postprocess_compares_steps(self):
         self.assertTrue(blueprint.same_meaning(POSTPROCESS, "cleanup; notify", "cleanup\nnotify\n"))
@@ -93,12 +87,11 @@ class SameMeaningTests(unittest.TestCase):
 
 class WordsAndNamesTests(unittest.TestCase):
 
-    def test_module_kinds(self):
-        for word in (".", "process", "process.py"):
-            self.assertEqual(blueprint.module_kind(word), "yours")
-        for word in ("move", "mv", "copy", "cp", "rename", "none"):
-            self.assertEqual(blueprint.module_kind(word), "built-in")
-        self.assertEqual(blueprint.module_kind("filebot"), "unknown")
+    def test_with_step(self):
+        self.assertEqual(blueprint.with_step(None, "delete"), "delete")
+        self.assertEqual(blueprint.with_step("none", "delete"), "delete")
+        self.assertEqual(blueprint.with_step("notify", "delete"), "notify; delete")
+        self.assertEqual(blueprint.with_step("cleanup *.nfo\nnotify", "delete"), "cleanup *.nfo;\nnotify;\ndelete")
 
     def test_names(self):
         self.assertIsNone(blueprint.name_problem("movies-2"))

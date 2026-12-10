@@ -10,7 +10,6 @@ from helpers import STACKS, changed_lines, compose_problem, stack_text
 from hopper_yard import edits
 from hopper_yard.checks import check_stack
 from hopper_yard.edits import EditError
-from hopper_yard.model import Mount
 from hopper_yard.translate import read_stack, write_stack
 
 MOVIES = "/volume2/movies"
@@ -134,7 +133,7 @@ class ConnectTests(unittest.TestCase):
         self.assertIn("      HOPPER_INPUT: /volume2/movies/.hopperyard/media/pass/filter", added)
         self.assertIn("      HOPPER_WORKSPACE: /volume2/movies/.hopper/movies", added)
         # movies now takes from the yard: it deletes what it takes, its steps one a line
-        self.assertEqual(movies.postprocess, "cleanup;\ngotify;\njellyfin;\ndelete")
+        self.assertEqual(movies.postprocess, "cleanup;\nnotify;\njellyfin;\ndelete")
         self.assertIn("      HOPPER_POSTPROCESS: |-", added)
 
     def test_fan_out(self):
@@ -222,12 +221,12 @@ class ConnectTests(unittest.TestCase):
     def test_fan_out_leaves_a_module_alone(self):
         # A module may name files itself: you have a plan for it.
         stack = movies_stack()
-        edits.change_hopper(stack, "filter", {"process": ". --sort", "process_repo": "http://gitea/hopper/sorter.git"})
+        edits.change_hopper(stack, "filter", {"process": "http://gitea/hopper/sorter.git --sort"})
         edits.add_hopper(stack, "shorts", MOVIES)
         edits.connect(stack, "filter", "movies")
         self.assertEqual(edits.fan_out(stack, "filter", "shorts"),
                          "shorts deletes what it takes from filter/shorts")       # no move rules
-        self.assertEqual(stack.hopper("filter").process, ". --sort")
+        self.assertEqual(stack.hopper("filter").process, "http://gitea/hopper/sorter.git --sort")
 
     def test_fan_out_keeps_a_catch_all_last_and_rules_already_there(self):
         stack = movies_stack()
@@ -328,16 +327,13 @@ class DeleteFromTheYardTests(unittest.TestCase):
         self.assertIsNone(edits.connect(stack, "filter", "movies"))         # already: nothing more
 
     def test_its_steps_are_kept_and_delete_comes_last(self):
-        for written, mounts, after in ((None, False, "delete"), (None, True, "*; delete"),
-                                       ("none", False, "delete"), ("notify", False, "notify; delete"),
-                                       ("cleanup *.nfo; notify", False, "cleanup *.nfo;\nnotify;\ndelete"),
-                                       ("notify; delete *.mkv", False, "notify; delete *.mkv")):
-            with self.subTest(written=written, mounts=mounts):
+        for written, after in ((None, "delete"), ("none", "delete"), ("notify", "notify; delete"),
+                               ("cleanup *.nfo; notify", "cleanup *.nfo;\nnotify;\ndelete"),
+                               ("notify; delete *.mkv", "notify; delete *.mkv")):
+            with self.subTest(written=written):
                 stack = movies_stack()
                 movies = stack.hopper("movies")
                 movies.postprocess = written
-                if mounts:
-                    movies.mounts.append(Mount("/volume1/docker/hopper/postprocess", "/postprocess"))
                 edits.connect(stack, "filter", "movies")
                 self.assertEqual(movies.postprocess, after)
 

@@ -12,12 +12,16 @@ A folder's place comes from its lineage, never from comparing strings: two
 folders are inside one another when they share a root and one's parts start
 the other's.
 
-hopper's own modules, @move and @none, are declared before the file starts.
-A step that's never declared is one of hopper's own (+delete, +cleanup,
-+notify) or its module's (+jellyfin): its name is passed on as it is.
+hopper's own processors, @move and @none, are declared before the file
+starts. A step that's never declared is one of hopper's own (+delete,
++cleanup, +notify, +jellyfin, +webhook): its name is passed on as it is. A
+step declared from a source (+print = print:v1) is a postprocessor.
 
-Short module names are looked up here too: in <REPO> when the file declares
-it, else in hopper-yard's module catalog (find_module).
+Short names are looked up here too, each in its organization: a processor's
+in <REPO>/hopper-processor when the file declares <REPO>, else in
+hopper-yard's catalog (find_module); a postprocessor's in
+<REPO>/hopper-postprocessor. What comes out is each one's source, the first
+word of its command in hopper's settings.
 """
 from __future__ import annotations
 
@@ -77,7 +81,7 @@ class Folder:
 class Module:
     name: str
     kind: str                   # "move", "none" (hopper's own), "repo", "folder"
-    source: str | None = None   # a repo as HOPPER_PROCESS_REPO takes it, or a folder for /process
+    source: str | None = None   # a repository's address (@ref), or a folder: HOPPER_PROCESS's first word
     pinned: bool = True
     arguments: list[str] = field(default_factory=list)
     line: int = 0               # where its source is declared
@@ -284,9 +288,12 @@ class Resolver:
                       base.line, base.origin)
 
     def source(self, name: str, value: Token) -> Module:
-        """A module's source: a short name (pinned with :tag), a URL, or a folder."""
+        """A processor's source: a short name (pinned with :tag), an address, or a folder."""
         text = value.text
-        if text.startswith(("/", "./", "../")):
+        if text.startswith(("./", "../")):
+            raise error_at(f"{text}: a processor's folder is an absolute path, since it's mounted "
+                           "into the hopper at its own path", value)
+        if text.startswith("/"):
             return Module(name, "folder", text.rstrip("/") or "/", line=value.line)
         short = SHORT_NAME.fullmatch(text)
         if short is None:
@@ -294,8 +301,7 @@ class Resolver:
             return Module(name, "repo", text, pinned, line=value.line)
         repository, tag = short["name"], short["tag"]
         if REPO in self.declared["variable"]:
-            base = self.variable(REPO).spelled
-            address = f"{base}/{repository}" + ("" if repository.endswith(".git") else ".git")
+            address = self.in_repo(blueprint.PROCESSORS, repository)
         else:
             address = self.find_module(repository) if self.find_module else None
             if address is None:
@@ -307,18 +313,40 @@ class Resolver:
 
     # -- steps ----------------------------------------------------------------------------------
 
+    def in_repo(self, organization: str, repository: str) -> str:
+        """A short name's address in <REPO>: ${REPO}/ORGANIZATION/NAME.git."""
+        base = self.variable(REPO).spelled
+        return f"{base}/{organization}/{repository}" + ("" if repository.endswith(".git") else ".git")
+
     def step(self, token: Token) -> list[str]:
-        """A step's words: a declared one's binding, or the name as it is."""
+        """A step's words: a declared one's binding (to another step, or to a source),
+        or the name as it is (one of hopper's own)."""
         if token.text in self.steps:
             return self.steps[token.text]
         declaration = self.declared["step"].get(token.text)
         if declaration is None:
             return [token.text]
         value = declaration.value
-        words = self.following("step", token,
-                               lambda: self.step(value.name) + [argument.text for argument in value.arguments])
+        name, arguments = (value.name, value.arguments) if isinstance(value, Call) else (value, [])
+        words = self.following("step", token, lambda: self.step_base(name) + [a.text for a in arguments])
         self.steps[token.text] = words
         return words
+
+    def step_base(self, name: Token) -> list[str]:
+        """What a step is bound to: another step (+cleanup), or a postprocessor's source
+        (a short name, pinned with :tag, an address or a file)."""
+        if name.kind == "step":
+            return self.step(name)
+        text = name.text
+        short = SHORT_NAME.fullmatch(text)
+        if text.startswith("/") or short is None:
+            return [text]
+        if REPO not in self.declared["variable"]:
+            raise error_at(f"{text} is a postprocessor's short name: declare <{REPO}> = https://... "
+                           f"(its {blueprint.POSTPROCESSORS} organization's server) or give its "
+                           "full address", name)
+        address = self.in_repo(blueprint.POSTPROCESSORS, short["name"])
+        return [address + (f"@{short['tag']}" if short["tag"] else "")]
 
     # -- hoppers --------------------------------------------------------------------------------
 
