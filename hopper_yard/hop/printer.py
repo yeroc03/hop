@@ -168,7 +168,12 @@ class Printer:
             self.unsaid.append(f"{hopper.name}'s HOPPER_PROCESS, which hopper can't read")
             return "@move"
         if command.source.kind == contract.HOPPER:
-            return "@none" if command.written == contract.NONE else "@move"
+            if command.written == contract.NONE:
+                return "@none"
+            rules = self.move_rules(hopper) or []
+            if rules and rules[-1].destination is None:     # globs placed as they arrived
+                return self.call("@move", rules[-1].globs)
+            return "@move"
         source = str(command.source)
         if source not in self.processors:
             self.processors[source] = self.unique_declared(slug(command.name), self.processors)
@@ -283,8 +288,11 @@ class Printer:
     def rules(self, hopper: Hopper) -> dict:
         """move's rules as graph lines: a rule into a branch is its taker's line; a rule
         into a folder in the output, `#h GLOBS > $folder`; one rule with no globs, the
-        output's template."""
+        output's template. A last rule with no destination stays move's own argument,
+        @move(GLOBS) (processor)."""
         rules = self.move_rules(hopper)
+        if rules and rules[-1].destination is None:
+            rules = rules[:-1]
         if not rules:
             return {}
         branches = {h.input_folder.name for h in self.stack.hoppers

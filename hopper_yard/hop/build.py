@@ -22,6 +22,7 @@ hopper fed from one, a workspace outside the yard) is theirs, never made here.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from pathlib import PurePosixPath
 
 from .. import blueprint, edits
 from ..edits import EditError
@@ -30,6 +31,11 @@ from ..templates import DEFAULT_SETUP, Setup
 from .facts import Facts, Plan
 from .mistakes import HopError, Mistake
 from .names import Folder, Module, Names
+
+
+def at_its_own_path(path: str, mount: Mount) -> bool:
+    """Whether a mount already shows path at its own path: a share holding a step's file."""
+    return mount.source == mount.target and PurePosixPath(path).is_relative_to(mount.source)
 
 
 @dataclass
@@ -109,11 +115,12 @@ class Builder:
                                     postprocess=steps_setting(hopper.steps), setup=self.setup)
         except EditError as error:
             raise self.fail(str(error), hopper.line, hopper.column) from None
-        for source in self.folder_sources(hopper):          # code you're working on, at its own path
-            made.mounts.append(Mount(source, source))
         for folder in self.folders_of(plan):
             if not any(mount.source == folder.root and mount.target == folder.root for mount in made.mounts):
                 made.mounts.append(Mount(folder.root, folder.root))     # checks.one_share says so
+        for source in self.folder_sources(hopper):          # code you're working on, at its own path
+            if not any(at_its_own_path(source, mount) for mount in made.mounts):
+                made.mounts.append(Mount(source, source))
 
     def share(self, plan: Plan, seen: set[str]) -> str | None:
         """The share a hopper works in: its input's root, else its feeder's, else

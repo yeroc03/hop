@@ -350,6 +350,18 @@ class PrintingTests(unittest.TestCase):
                 self.assertEqual(again.text.splitlines()[1:], first.text.splitlines()[1:], printed)
                 self.assertNotIn("not said in hop", printed)
 
+    def test_moves_own_globs_stay_its_arguments(self):
+        """A last rule with no destination (`move *`) prints as @move(*), not as a glob
+        line, which would compile to `* {parent}/{name}`."""
+        for text in (HEAD + "#a = (@move(*))\n$in > #a > $out\n",
+                     HEAD + "$keep = $out(keep)\n#a = (@move(*.txt *.md))\n$in > #a > $out\n#a *.jpg > $keep\n"):
+            with self.subTest(text.splitlines()[-1]):
+                first = compiled(text)
+                printed = print_hop(read_stack(first.text), "s.yaml", ComposeFile(first.text))
+                self.assertEqual(compiled(printed).text.splitlines()[1:], first.text.splitlines()[1:], printed)
+        self.assertIn("#a = (@move(*.txt *.md))", printed)
+        self.assertIn("#a *.jpg > $x_out_keep", printed)
+
     def test_names_are_made_the_same_way_every_time(self):
         text = stack_text("nas/media.yaml")
         printed = print_hop(read_stack(text), "media.yaml", ComposeFile(text))
@@ -397,6 +409,12 @@ class WritingTests(unittest.TestCase):
         self.assertIn(Mount("/volume1/docker/hopper/dev/m", "/volume1/docker/hopper/dev/m"), c.mounts)
         self.assertNotIn("/volume1/docker/hopper/dev/m", [str(share.path) for share in c.shares])
         self.assertIn("is an absolute path", errors(HEAD + "@m = ./m\n#a = (@m)\n$in > #a\n")[0])
+
+    def test_code_inside_a_mounted_share_needs_no_mount_of_its_own(self):
+        text = HEAD + "+stash = /volume2/x/_steps/stash.py\n#a = (@move(*) +stash(/data))\n$in > #a > $out\n"
+        mounts = compiled(text).stack.hopper("a").mounts
+        self.assertIn(Mount("/volume2/x", "/volume2/x"), mounts)
+        self.assertNotIn(Mount("/volume2/x/_steps/stash.py", "/volume2/x/_steps/stash.py"), mounts)
 
     def test_bindings_add_their_arguments_in_order(self):
         text = HEAD + "@f = filebot:v1\n@g = @f(A \"b c\")\n+j = +cleanup(*.nfo)\n" \
