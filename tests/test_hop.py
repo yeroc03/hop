@@ -21,7 +21,7 @@ from helpers import STACKS, stack_text
 from hopper_yard import blueprint, checks, docker, edits
 from hopper_yard.cli import main
 from hopper_yard.compose import ComposeFile
-from hopper_yard.hop import HopError, compile_hop
+from hopper_yard.hop import HopError, compile_hop, looks_like_hop
 from hopper_yard.hop.printer import print_hop
 from hopper_yard.hop.tokens import tokens
 from hopper_yard.templates import next_web_port
@@ -350,6 +350,12 @@ class PrintingTests(unittest.TestCase):
                 again = compiled(printed, file=hop.name)
                 self.assertEqual(again.text.splitlines()[1:], first.text.splitlines()[1:], printed)
                 self.assertNotIn("not said in hop", printed)
+
+    def test_a_hop_file_is_told_from_a_compose_file_by_its_first_line(self):
+        self.assertTrue(looks_like_hop("// notes\n\nstack media\n"))
+        self.assertFalse(looks_like_hop("# a compose file\nname: media\nservices: {}\n"))
+        self.assertFalse(looks_like_hop("stacks: x\n"))
+        self.assertFalse(looks_like_hop(""))
 
     def test_moves_own_globs_stay_its_arguments(self):
         """A last rule with no destination (`move *`) prints as @move(*), not as a glob

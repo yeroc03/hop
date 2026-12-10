@@ -39,7 +39,7 @@ from .names import Names, resolve
 from .parse import parse
 from .tokens import tokens
 
-__all__ = ["Compiled", "HopError", "Mistake", "compile_hop"]
+__all__ = ["Compiled", "HopError", "Mistake", "compile_hop", "looks_like_hop"]
 
 
 @dataclass
@@ -51,6 +51,17 @@ class Compiled:
     @property
     def problems(self) -> list[Mistake]:
         return [mistake for mistake in self.mistakes if mistake.level == "problem"]
+
+
+def looks_like_hop(text: str) -> bool:
+    """Whether text is a .hop file rather than a compose file: its first line
+    that isn't blank or a comment is `stack NAME`, which no compose file starts
+    with."""
+    for line in text.splitlines():
+        line = line.strip()
+        if line and not line.startswith("//"):
+            return line.split()[0] == "stack"
+    return False
 
 
 def compile_hop(text: str, file: str = "stack.hop", folder: Path | None = None,
