@@ -6,6 +6,7 @@ stacks/, those files are also round-tripped and given to docker compose by
 the other tests, like every test stack.
 """
 import contextlib
+import difflib
 import io
 import os
 import random
@@ -356,6 +357,45 @@ class PrintingTests(unittest.TestCase):
         self.assertFalse(looks_like_hop("# a compose file\nname: media\nservices: {}\n"))
         self.assertFalse(looks_like_hop("stacks: x\n"))
         self.assertFalse(looks_like_hop(""))
+
+    def test_a_stack_printed_and_compiled_onto_its_file_is_the_same_file(self):
+        """The hop tab's Edit, applied with nothing changed, changes nothing: every
+        test stack hop can say whole (no "not said in hop" comment), hand-written
+        ones included (relative folders, folded values, comments)."""
+        tried = 0
+        for path in sorted(STACKS.rglob("*.yaml")):
+            text = path.read_text()
+            try:
+                stack = read_stack(text, str(path))
+                printed = print_hop(stack, path.name, ComposeFile(text)) if stack.hoppers else None
+            except Exception:
+                continue                                        # not a stack hop prints
+            if printed is None or "not said in hop" in printed:
+                continue
+            with self.subTest(path=str(path.relative_to(STACKS))):
+                try:
+                    again = compile_hop(printed, path.with_suffix(".hop").name, None, CATALOG.get, onto=text)
+                except HopError as error:
+                    if "catalog" in error.errors[0].message or "can't feed" in error.errors[0].message:
+                        continue
+                    raise
+                self.assertEqual(again.text, text)
+                tried += 1
+        self.assertGreater(tried, 12)
+
+    def test_an_edit_in_hop_changes_only_what_it_says(self):
+        text = (STACKS / "nas" / "media.yaml").read_text()
+        printed = print_hop(read_stack(text), "media.yaml", ComposeFile(text))
+        edited = printed.replace('TheMovieDB', 'TheMovieDB --lang de', 1)
+        again = compile_hop(edited, "media.hop", None, CATALOG.get, onto=text).text
+        before, after = read_stack(text), read_stack(again)
+        changed = [(h.name, setting) for h, g in zip(before.hoppers, after.hoppers)
+                   for setting, value in h.settings().items() if g.settings()[setting] != value]
+        self.assertEqual(changed, [("movies", "HOPPER_PROCESS")])       # one value, nothing else
+        self.assertIn("TheMovieDB --lang de", after.hopper("movies").process)
+        # the rest of the file, comments and all, as it was
+        rest = [line for line in difflib.ndiff(text.splitlines(), again.splitlines()) if line[:1] in "+-"]
+        self.assertTrue(all("HOPPER_PROCESS" in line or line.startswith("-   ") for line in rest), rest)
 
     def test_moves_own_globs_stay_its_arguments(self):
         """A last rule with no destination (`move *`) prints as @move(*), not as a glob

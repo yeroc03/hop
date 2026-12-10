@@ -27,16 +27,18 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Callable
 
+from .. import blueprint
 from ..compose import ComposeFile
 from ..model import Stack
 from ..templates import DEFAULT_SETUP, Setup
-from ..translate import write_stack
+from ..translate import read_stack, write_stack
 from .build import Built, build, for_compose
 from .checks import check, read_values
 from .facts import gather
 from .mistakes import HopError, Mistake
 from .names import Names, resolve
 from .parse import parse
+from .printer import UNNAMED, own_settings
 from .tokens import tokens
 
 __all__ = ["Compiled", "HopError", "Mistake", "compile_hop", "looks_like_hop"]
@@ -66,10 +68,14 @@ def looks_like_hop(text: str) -> bool:
 
 def compile_hop(text: str, file: str = "stack.hop", folder: Path | None = None,
                 find_processor: Callable[[str], str | None] | None = None,
-                setup: Setup = DEFAULT_SETUP) -> Compiled:
+                setup: Setup = DEFAULT_SETUP, onto: str | None = None) -> Compiled:
     """Compile a .hop file's text. folder is where it sits (the stacks folder),
     for its env file; without one, the env file isn't read. find_processor says
-    whether hopper-yard's catalog of processors has a name (None: no catalog)."""
+    whether hopper-yard's catalog of processors has a name (None: no catalog).
+
+    onto is a compose file to write the stack into, in place (the hop tab's
+    Edit): what the .hop says changes there, as the board's actions would, and
+    nothing else. Without it, a new file is written."""
     program = parse(tokens(text))
     names = resolve(program, find_processor)
     facts = gather(program, names)
@@ -91,7 +97,8 @@ def compile_hop(text: str, file: str = "stack.hop", folder: Path | None = None,
     mistakes += built.mistakes
     mistakes += check(built.stack, names, facts, values)
     mistakes.sort(key=lambda mistake: (mistake.line or 0))
-    return Compiled(write(built, file, setup), built.stack, mistakes)
+    text = write(built, file, setup) if onto is None else write_onto(built, onto, setup)
+    return Compiled(text, built.stack, mistakes)
 
 
 def required_values(names: Names, values: dict[str, str], env_file: str) -> None:
@@ -115,6 +122,52 @@ def required_values(names: Names, values: dict[str, str], env_file: str) -> None
                                   variable.line))
     if errors:
         raise HopError(errors)
+
+
+def write_onto(built: Built, text: str, setup: Setup) -> str:
+    """The stack written into a compose file that's there, in place
+    (translate.write_stack): hoppers it no longer has removed, new ones added,
+    settings changed where they differ. A hopper's own settings are set; one
+    the .hop no longer says goes, unless hop couldn't have said it (it names a
+    compose variable). Everything else in the file stays as it was, comments
+    and all."""
+    stack = built.stack
+    stack.source = text
+    services_before = set(ComposeFile(text).service_names())
+    before = read_stack(text)
+    keep_as_written(stack, before)
+    if before.name is None and stack.name == UNNAMED:
+        stack.name = None                    # a file without a name: the printer's stand-in
+    compose = ComposeFile(write_stack(stack, setup))
+    for hopper in stack.hoppers:
+        settings = built.settings.get(hopper.name, {})
+        now = compose.environment(hopper.service)
+        if hopper.service in services_before:
+            said, _ = own_settings(now)
+            for name in said.keys() - settings.keys():
+                compose.set_variable(hopper.service, name, None)
+        for name, value in settings.items():
+            if now.get(name) != for_compose(value):         # the same value keeps its quoting and lines
+                compose.set_variable(hopper.service, name, for_compose(value))
+    return compose.text()
+
+
+def keep_as_written(stack: Stack, before: Stack) -> None:
+    """What the .hop says as the file already does, in other words, keeps the
+    file's words: an output written relative to the input (sorted), or left to
+    hopper's default, is the same folder as the absolute path hop writes; a
+    processor left unset is hopper's move, which hop always names."""
+    old_by_service = {old.service: old for old in before.hoppers}
+    for hopper in stack.hoppers:
+        old = old_by_service.get(hopper.service)
+        if old is None or old.input != hopper.input:
+            continue
+        if old.output_folder == hopper.output_folder:
+            hopper.output = old.output
+        if old.unprocessed_folder == hopper.unprocessed_folder:
+            hopper.unprocessed = old.unprocessed
+        if old.process is None and blueprint.same_meaning(blueprint.PROCESS, hopper.process, "move"):
+            hopper.process = None
 
 
 def write(built: Built, file: str, setup: Setup) -> str:

@@ -52,6 +52,7 @@ def quote(word: str) -> str:
     return '"' + word.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
+UNNAMED = "stack"                 # a stack whose file has no name: (hop needs one)
 SHORT_REF = re.compile(r"[A-Za-z0-9._+-]+")
 
 
@@ -65,6 +66,23 @@ def source_as_hop(source: str, variable: str) -> str:
     if found and found[0] == variable and (not ref or SHORT_REF.fullmatch(ref)):
         return found[1] + (f":{ref}" if ref else "")
     return quote(source)
+
+
+def own_settings(environment: dict[str, str | None]) -> tuple[dict[str, str], list[str]]:
+    """A hopper's own settings as hop says them (NAME=value in its parentheses):
+    its environment but for hopper's settings and what the stack's env file
+    gives every container, $$ read back as $. Those naming a compose variable
+    hop can't say; their names come second."""
+    known = set(blueprint.SETTINGS) | {name for name, *_ in blueprint.CONTAINER_VARIABLES}
+    said, unsaid = {}, []
+    for name, value in environment.items():
+        if name in known or value is None:
+            continue
+        if re.search(r"(?<!\$)\$(?!\$)", value):
+            unsaid.append(name)
+        else:
+            said[name] = value.replace("$$", "$")
+    return said, unsaid
 
 
 def slug(text: str) -> str:
@@ -95,7 +113,7 @@ class Printer:
         hoppers = [self.hopper(h) for h in self.stack.hoppers]
         graph = [line for h in self.stack.hoppers if not self.branch_taker(h) for line in self.lines(h)]
         out = [f"// {self.stack.name or 'stack'}, as hop" + (f": printed from {file}" if file else "")]
-        out.append(f"stack {self.stack.name or 'stack'}")
+        out.append(f"stack {self.stack.name or UNNAMED}")
         if env:
             out.append(f"env   {env}")
         variables = [root for root in self.roots if root.variable]
@@ -174,8 +192,14 @@ class Printer:
 
     def hopper(self, hopper: Hopper) -> str:
         parts = [self.processor(hopper)]
-        for step in self.read_steps(hopper):
+        steps = self.read_steps(hopper)
+        for step in steps:
             parts.append(self.step(step))
+        fed = self.chain(hopper.input_folder)
+        if fed and fed[0] in ("pass", "aside") and not any(step.source.kind == contract.HOPPER and step.source.name == blueprint.DELETE_STEP
+                                                        for step in steps):
+            self.unsaid.append(f"{hopper.name} keeps what it takes from its chain folder (no delete): "
+                               "hop's | and 2| always delete")
         parts += self.settings(hopper)
         return f"#{hopper.name} = ({' '.join(parts)})"
 
@@ -224,16 +248,9 @@ class Printer:
     def settings(self, hopper: Hopper) -> list[str]:
         if self.compose is None or not hopper.service:
             return []
-        known = set(blueprint.SETTINGS) | {name for name, *_ in blueprint.CONTAINER_VARIABLES}
-        found = []
-        for name, value in self.compose.environment(hopper.service).items():
-            if name in known or value is None:
-                continue
-            if re.search(r"(?<!\$)\$(?!\$)", value):
-                self.unsaid.append(f"{hopper.name}'s {name}, which names a compose variable")
-                continue
-            found.append(f"{name}={quote(value.replace('$$', '$'))}")
-        return found
+        said, unsaid = own_settings(self.compose.environment(hopper.service))
+        self.unsaid += [f"{hopper.name}'s {name}, which names a compose variable" for name in unsaid]
+        return [f"{name}={quote(value)}" for name, value in said.items()]
 
     # -- the graph -------------------------------------------------------------------------------
 
