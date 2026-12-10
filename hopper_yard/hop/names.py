@@ -19,7 +19,7 @@ step declared from a source (+print = print:v1) is a postprocessor.
 
 Short names are looked up here too, each in its organization: a processor's
 in <REPO>/hopper-processor when the file declares <REPO>, else in
-hopper-yard's catalog (find_module); a postprocessor's in
+hopper-yard's catalog (find_processor); a postprocessor's in
 <REPO>/hopper-postprocessor. What comes out is each one's source, the first
 word of its command in hopper's settings.
 """
@@ -35,9 +35,9 @@ from .mistakes import HopError, Mistake, error_at
 from .parse import Assembly, Call, Declaration, Program
 from .tokens import Token
 
-BUILT_IN_MODULES = ("move", "none")
+BUILT_IN_PROCESSORS = ("move", "none")
 SHORT_NAME = re.compile(r"(?P<name>[A-Za-z0-9._-]+)(:(?P<tag>[A-Za-z0-9._+-]+))?")
-REPO = "REPO"                   # the stack variable short module names resolve in
+REPO = "REPO"                   # the stack variable short processor names resolve in
 
 
 @dataclass
@@ -78,14 +78,14 @@ class Folder:
 
 
 @dataclass
-class Module:
+class Processor:
     name: str
     kind: str                   # "move", "none" (hopper's own), "repo", "folder"
     source: str | None = None   # a repository's address (@ref), or a folder: HOPPER_PROCESS's first word
     pinned: bool = True
     arguments: list[str] = field(default_factory=list)
     line: int = 0               # where its source is declared
-    origin: str = ""            # the module that declared it (@filebot for @filebot_tmdb)
+    origin: str = ""            # the processor that declared it (@filebot for @filebot_tmdb)
 
     def __post_init__(self) -> None:
         self.origin = self.origin or self.name
@@ -94,7 +94,7 @@ class Module:
 @dataclass
 class Hopper:
     name: str
-    module: Module
+    processor: Processor
     steps: list[list[str]]
     settings: dict[str, str]    # its own, outside the HOPPER_ shape settings
     line: int
@@ -108,24 +108,24 @@ class Names:
     env: str | None
     variables: dict[str, Variable]
     folders: dict[str, Folder]
-    modules: dict[str, Module]
+    processors: dict[str, Processor]
     hoppers: dict[str, Hopper]      # in the order they're declared
     notes: list[Mistake] = field(default_factory=list)
 
 
-def resolve(program: Program, find_module: Callable[[str], str | None] | None = None) -> Names:
-    return Resolver(program, find_module).run()
+def resolve(program: Program, find_processor: Callable[[str], str | None] | None = None) -> Names:
+    return Resolver(program, find_processor).run()
 
 
 class Resolver:
-    def __init__(self, program: Program, find_module):
+    def __init__(self, program: Program, find_processor):
         self.program = program
-        self.find_module = find_module
+        self.find_processor = find_processor
         self.declared: dict[str, dict[str, Declaration]] = {kind: {} for kind in
-                                                            ("hopper", "folder", "module", "step", "variable")}
+                                                            ("hopper", "folder", "processor", "step", "variable")}
         self.variables: dict[str, Variable] = {}
         self.folders: dict[str, Folder] = {}
-        self.modules: dict[str, Module] = {name: Module(name, name) for name in BUILT_IN_MODULES}
+        self.processors: dict[str, Processor] = {name: Processor(name, name) for name in BUILT_IN_PROCESSORS}
         self.steps: dict[str, list[str]] = {}
         self.resolving: set[tuple[str, str]] = set()     # bindings being followed now
         self.failed: set[tuple[str, str]] = set()        # said already: not said again
@@ -149,8 +149,8 @@ class Resolver:
             self.keep_going(self.variable, name)
         for name, declaration in self.declared["folder"].items():
             self.keep_going(self.folder, declaration.name)
-        for name, declaration in self.declared["module"].items():
-            self.keep_going(self.module, declaration.name)
+        for name, declaration in self.declared["processor"].items():
+            self.keep_going(self.processor, declaration.name)
         for name, declaration in self.declared["step"].items():
             self.keep_going(self.step, declaration.name)
         hoppers = {}
@@ -162,12 +162,12 @@ class Resolver:
         if self.errors:
             raise HopError(self.errors)
         return Names(stack.text, self.program.env.text if self.program.env else None,
-                     self.variables, self.folders, self.modules, hoppers)
+                     self.variables, self.folders, self.processors, hoppers)
 
     def collect(self, declaration: Declaration) -> None:
         token = declaration.name
         names = self.declared[token.kind]
-        if token.text in names or (token.kind == "module" and token.text in BUILT_IN_MODULES):
+        if token.text in names or (token.kind == "processor" and token.text in BUILT_IN_PROCESSORS):
             first = names.get(token.text)
             where = f"line {first.name.line}" if first else "hopper's own"
             raise error_at(f"{token.raw} is declared twice (first: {where})", token)
@@ -269,47 +269,47 @@ class Resolver:
         return Folder(name.text, outer.root, outer.root_name, outer.parts + parts, template,
                       name.line, name.column)
 
-    # -- modules --------------------------------------------------------------------------------
+    # -- processors --------------------------------------------------------------------------------
 
-    def module(self, token: Token) -> Module:
-        if token.text in self.modules:
-            return self.modules[token.text]
+    def processor(self, token: Token) -> Processor:
+        if token.text in self.processors:
+            return self.processors[token.text]
         declaration = self.lookup(token)
-        made = self.following("module", token, lambda: self.bind(token, declaration.value))
-        self.modules[token.text] = made
+        made = self.following("processor", token, lambda: self.bind(token, declaration.value))
+        self.processors[token.text] = made
         return made
 
-    def bind(self, token: Token, value: Call | Token) -> Module:
+    def bind(self, token: Token, value: Call | Token) -> Processor:
         if isinstance(value, Token):
             return self.source(token.text, value)
-        base = self.module(value.name)
-        return Module(token.text, base.kind, base.source, base.pinned,
+        base = self.processor(value.name)
+        return Processor(token.text, base.kind, base.source, base.pinned,
                       base.arguments + [argument.text for argument in value.arguments],
                       base.line, base.origin)
 
-    def source(self, name: str, value: Token) -> Module:
+    def source(self, name: str, value: Token) -> Processor:
         """A processor's source: a short name (pinned with :tag), an address, or a folder."""
         text = value.text
         if text.startswith(("./", "../")):
             raise error_at(f"{text}: a processor's folder is an absolute path, since it's mounted "
                            "into the hopper at its own path", value)
         if text.startswith("/"):
-            return Module(name, "folder", text.rstrip("/") or "/", line=value.line)
+            return Processor(name, "folder", text.rstrip("/") or "/", line=value.line)
         short = SHORT_NAME.fullmatch(text)
         if short is None:
             pinned = "@" in text.rstrip("/").rsplit("/", 1)[-1]
-            return Module(name, "repo", text, pinned, line=value.line)
+            return Processor(name, "repo", text, pinned, line=value.line)
         repository, tag = short["name"], short["tag"]
         if REPO in self.declared["variable"]:
             address = self.in_repo(blueprint.PROCESSORS, repository)
         else:
-            address = self.find_module(repository) if self.find_module else None
+            address = self.find_processor(repository) if self.find_processor else None
             if address is None:
-                where = ("isn't in the module catalog" if self.find_module else
+                where = ("isn't in the module catalog" if self.find_processor else
                          "can't be found: there's no module catalog (--modules)")
                 raise error_at(f"{text} is a short name, and with no <{REPO}> declared it {where}; "
                                f"declare <{REPO}> = https://... or give its full address", value)
-        return Module(name, "repo", address + (f"@{tag}" if tag else ""), tag is not None, line=value.line)
+        return Processor(name, "repo", address + (f"@{tag}" if tag else ""), tag is not None, line=value.line)
 
     # -- steps ----------------------------------------------------------------------------------
 
@@ -325,6 +325,9 @@ class Resolver:
             return self.steps[token.text]
         declaration = self.declared["step"].get(token.text)
         if declaration is None:
+            if token.text not in blueprint.OWN_STEPS:
+                raise error_at(f"{token.raw} is never declared, and isn't one of hopper's own steps "
+                               f"({', '.join(blueprint.OWN_STEPS)}): declare it from its source", token)
             return [token.text]
         value = declaration.value
         name, arguments = (value.name, value.arguments) if isinstance(value, Call) else (value, [])
@@ -356,22 +359,22 @@ class Resolver:
         if problem:
             raise error_at(problem.replace(repr(name.text), name.raw), name)
         parts: Assembly = declaration.value
-        used = parts.modules[0]
-        if used.name.text not in self.modules and used.name.text not in self.declared["module"]:
+        used = parts.processors[0]
+        if used.name.text not in self.processors and used.name.text not in self.declared["processor"]:
             raise error_at(f"{used.name.raw} is never declared", used.name)
-        base = self.module(used.name)
-        module = Module(base.name, base.kind, base.source, base.pinned,
+        base = self.processor(used.name)
+        processor = Processor(base.name, base.kind, base.source, base.pinned,
                         base.arguments + [argument.text for argument in used.arguments],
                         base.line, base.origin)
         steps = [self.step(step.name) + [argument.text for argument in step.arguments] for step in parts.steps]
         settings: dict[str, str] = {}
         for setting in parts.settings:
             if setting.name in blueprint.SETTINGS:
-                raise error_at(f"{setting.name} is the graph's to say (its module, steps and folders), "
+                raise error_at(f"{setting.name} is the graph's to say (its processor, steps and folders), "
                                "not a setting", setting.token)
             if blueprint.is_secret(setting.name):
                 raise error_at(f"{setting.name} is a secret: it lives only in the env file", setting.token)
             if setting.name in settings:
                 raise error_at(f"{setting.name} is set twice", setting.token)
             settings[setting.name] = setting.value
-        return Hopper(name.text, module, steps, settings, name.line, name.column, declaration.inline)
+        return Hopper(name.text, processor, steps, settings, name.line, name.column, declaration.inline)

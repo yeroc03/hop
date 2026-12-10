@@ -28,7 +28,7 @@ from .tokens import NAMED, SIGILS, Token
 
 KEYWORDS = ("stack", "env", "default")
 SETTING = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
-WHAT = {"hopper": "a hopper", "folder": "a folder", "module": "a module", "step": "a step",
+WHAT = {"hopper": "a hopper", "folder": "a folder", "processor": "a processor", "step": "a step",
         "variable": "a stack variable"}
 
 
@@ -51,9 +51,9 @@ class Setting:
 
 @dataclass
 class Assembly:
-    """A hopper's parts: (@module(...) NAME=value +step +step)."""
+    """A hopper's parts: (@processor(...) NAME=value +step +step)."""
     open: Token
-    modules: list[Call] = field(default_factory=list)       # one, if it's right
+    processors: list[Call] = field(default_factory=list)       # one, if it's right
     steps: list[Call] = field(default_factory=list)
     settings: list[Setting] = field(default_factory=list)
 
@@ -61,7 +61,7 @@ class Assembly:
 @dataclass
 class Declaration:
     """name = value. The value is a Call (binding), an Assembly (a hopper), a
-    word or a variable token (a root, a module's source, a default), or None
+    word or a variable token (a root, a processor's source, a default), or None
     (<NAME> alone: a required variable)."""
     name: Token
     value: Call | Assembly | Token | None
@@ -211,12 +211,12 @@ class Statement:
         name = self.take()
         self.take()                         # =
         if name.kind not in NAMED + ("variable",):
-            raise error_at(f"only a #hopper, $folder, @module, +step or <VARIABLE> is declared, not {name.raw}",
+            raise error_at(f"only a #hopper, $folder, @processor, +step or <VARIABLE> is declared, not {name.raw}",
                            name)
         if self.done():
             raise error_at(f"{name.raw} = what? nothing follows the =", name)
         if name.kind == "hopper":
-            open = self.expect(("open",), f"a hopper is made of parts in parentheses: {name.raw} = (@module +step)")
+            open = self.expect(("open",), f"a hopper is made of parts in parentheses: {name.raw} = (@processor +step)")
             value = self.assembly(open)
         elif name.kind == "variable":
             value = self.expect(("word",), f"{name.raw}'s default is a value: {name.raw} = /volume2/movies")
@@ -226,7 +226,7 @@ class Statement:
         self.program.declarations.append(Declaration(name, value))
 
     def value_of(self, name: Token) -> Call | Token:
-        """The right side of a module's, step's or folder's declaration."""
+        """The right side of a processor's, step's or folder's declaration."""
         token = self.peek()
         if token.kind == "word":            # a source: a processor's, or a postprocessor's
             return self.take()
@@ -275,8 +275,8 @@ class Statement:
             if token.kind == "close":
                 self.take()
                 break
-            if token.kind == "module":
-                made.modules.append(self.call())
+            if token.kind == "processor":
+                made.processors.append(self.call())
             elif token.kind == "step":
                 made.steps.append(self.call())
             elif token.kind == "word" and token.raw in SIGILS:
@@ -286,12 +286,12 @@ class Statement:
                 name, _, value = token.text.partition("=")
                 made.settings.append(Setting(name, value, token))
             else:
-                raise error_at(f"a hopper's parts are its module (@name), its steps (+name) and its "
+                raise error_at(f"a hopper's parts are its processor (@name), its steps (+name) and its "
                                f"settings (NAME=value): {token.raw} is none of these", token)
-        if not made.modules:
-            raise error_at("every hopper names its process: an empty hopper is (@module ...)", open)
-        if len(made.modules) > 1:
-            raise error_at(f"a hopper runs one module, not {len(made.modules)}", made.modules[1].name)
+        if not made.processors:
+            raise error_at("every hopper names its process: an empty hopper is (@processor ...)", open)
+        if len(made.processors) > 1:
+            raise error_at(f"a hopper runs one processor, not {len(made.processors)}", made.processors[1].name)
         return made
 
     # -- graph lines ----------------------------------------------------------------------------
@@ -372,7 +372,7 @@ class Statement:
             following = self.peek()
             if following is not None and following.kind == "open":
                 if not following.attached:
-                    raise error_at(f"no space between a hopper and its parts: {hopper.raw}(@module ...)",
+                    raise error_at(f"no space between a hopper and its parts: {hopper.raw}(@processor ...)",
                                    following)
                 self.take()
                 self.program.declarations.append(Declaration(hopper, self.assembly(following), inline=True))

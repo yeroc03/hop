@@ -6,7 +6,7 @@ A loop over characters, not shlex: shlex loses which words were quoted (and
 
 What each token is comes from its first character:
 
-    #name  $name  @name  +name     a hopper, folder, module or step ("hopper" ...)
+    #name  $name  @name  +name     a hopper, folder, processor or step ("hopper" ...)
     <NAME>                         a stack variable ("variable")
     (  )                           "open", "close"; an open straight after a
                                    name (no space) is attached: a binding
@@ -33,7 +33,7 @@ from dataclasses import dataclass
 
 from .mistakes import HopError, Mistake
 
-SIGILS = {"#": "hopper", "$": "folder", "@": "module", "+": "step"}
+SIGILS = {"#": "hopper", "$": "folder", "@": "processor", "+": "step"}
 NAMED = tuple(SIGILS.values())
 NAME_CHARACTERS = re.compile(r"[A-Za-z0-9_.-]")
 VARIABLE_NAME = re.compile(r"[A-Z_][A-Z0-9_]*")

@@ -68,6 +68,9 @@ def is_secret(name: str) -> bool:
     return name in SECRETS
 
 
+# hopper's own steps: built in (delete, cleanup) and in its library (notify ...).
+OWN_STEPS = contract.BUILT_IN_STEPS + contract.LIBRARY_STEPS
+
 NOTIFY_STEP = "notify"
 DELETE_STEP = "delete"          # removes the job's originals from the input folder, once placed
 

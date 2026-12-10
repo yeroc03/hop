@@ -54,13 +54,13 @@ class Compiled:
 
 
 def compile_hop(text: str, file: str = "stack.hop", folder: Path | None = None,
-                find_module: Callable[[str], str | None] | None = None,
+                find_processor: Callable[[str], str | None] | None = None,
                 setup: Setup = DEFAULT_SETUP) -> Compiled:
     """Compile a .hop file's text. folder is where it sits (the stacks folder),
-    for its env file; without one, the env file isn't read. find_module gives
-    a short module name's clone address (the module catalog), or None."""
+    for its env file; without one, the env file isn't read. find_processor gives
+    a short processor name's clone address (the module catalog), or None."""
     program = parse(tokens(text))
-    names = resolve(program, find_module)
+    names = resolve(program, find_processor)
     facts = gather(program, names)
     setup = replace(setup, env_file=names.env or setup.env_file)
     env_line = program.env.line if program.env else None
@@ -87,7 +87,7 @@ def required_values(names: Names, values: dict[str, str], env_file: str) -> None
     """A required <NAME> the file uses needs a value in the env file: the one
     thing compose could refuse that the compiler can't settle itself."""
     used = [folder.root for folder in names.folders.values()]
-    used += [module.source or "" for module in names.modules.values()]
+    used += [processor.source or "" for processor in names.processors.values()]
     errors = []
     for variable in names.variables.values():
         if variable.default is None and not values.get(variable.name) \

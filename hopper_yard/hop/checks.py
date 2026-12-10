@@ -10,7 +10,7 @@ hopper (or folder) it's about.
 Then .hop's own checks, which only a .hop can know:
 
     overlapping globs           a warning: a later glob a former one takes first
-    a module not pinned         a warning: it runs whatever its branch holds
+    a processor not pinned         a warning: it runs whatever its branch holds
     taking from a set-aside     a note: it will receive another hopper's job
     folder                      folders and why.txt notes as files
 
@@ -126,7 +126,7 @@ def overlapping_globs(facts: Facts) -> list[Mistake]:
     """A glob a former rule's glob takes first can never match (the first match wins)."""
     found = []
     for plan in facts.plans.values():
-        if plan.hopper.module.kind != "move":
+        if plan.hopper.processor.kind != "move":
             continue
         for later_index, later in enumerate(plan.rules):
             for glob in later.globs:
@@ -144,15 +144,15 @@ def overlapping_globs(facts: Facts) -> list[Mistake]:
 
 
 def unpinned(names: Names, facts: Facts) -> list[Mistake]:
-    """Each module from git that isn't pinned to a tag, once."""
+    """Each processor from git that isn't pinned to a tag, once."""
     found, seen = [], set()
     for plan in facts.plans.values():
-        module = plan.hopper.module
-        if module.kind != "repo" or module.pinned or module.source in seen:
+        processor = plan.hopper.processor
+        if processor.kind != "repo" or processor.pinned or processor.source in seen:
             continue
-        seen.add(module.source)
-        found.append(Mistake("warning", f"@{module.origin} isn't pinned: its hoppers run whatever its default "
-                                        "branch holds when they start (pin it with :tag)", module.line))
+        seen.add(processor.source)
+        found.append(Mistake("warning", f"@{processor.origin} isn't pinned: its hoppers run whatever its default "
+                                        "branch holds when they start (pin it with :tag)", processor.line))
     return found
 
 
@@ -169,7 +169,7 @@ def taking_leftovers(facts: Facts) -> list[Mistake]:
                 found.append(Mistake(
                     "note", f"#{taker.name} watches ${taker.input.name}, where #{other.name} sets aside: it "
                             f"will receive #{other.name}'s job folders and their why.txt notes as files "
-                            "(a picky module sets them aside; a catch-all, @move(*), places them with its "
+                            "(a picky processor sets them aside; a catch-all, @move(*), places them with its "
                             "results)",
                     taker.said_at.get("input")))
     return found

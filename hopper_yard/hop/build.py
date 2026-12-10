@@ -6,7 +6,7 @@ facts are replayed in fixed phases, never in the order of their lines, and a
 file whose lines are shuffled builds the same stack:
 
     1  new_stack, then add_hopper for each hopper, in the order they're
-       declared: its share from its input's lineage, its module and steps
+       declared: its share from its input's lineage, its processor and steps
     2  the folders the graph names: input, output, unprocessed, set directly
     3  pipes, by feeder: one plain | connects in series, globs or several
        takers fan out; 2| is connect_aside
@@ -30,7 +30,7 @@ from ..model import Mount, Stack
 from ..templates import DEFAULT_SETUP, Setup
 from .facts import Facts, Plan
 from .mistakes import HopError, Mistake
-from .names import Folder, Module, Names
+from .names import Folder, Processor, Names
 
 
 def at_its_own_path(path: str, mount: Mount) -> bool:
@@ -111,7 +111,7 @@ class Builder:
                             "is named. Give the first hopper an input ($folder > #hopper)",
                             hopper.line, hopper.column)
         try:
-            made = edits.add_hopper(self.stack, hopper.name, share, process=self.process(hopper.module),
+            made = edits.add_hopper(self.stack, hopper.name, share, process=self.process(hopper.processor),
                                     postprocess=steps_setting(hopper.steps), setup=self.setup)
         except EditError as error:
             raise self.fail(str(error), hopper.line, hopper.column) from None
@@ -137,19 +137,19 @@ class Builder:
         found = [plan.input, plan.output, plan.aside] + [rule.folder for rule in plan.rules]
         return [folder for folder in found if folder is not None]
 
-    def process(self, module: Module) -> str:
+    def process(self, processor: Processor) -> str:
         """HOPPER_PROCESS for a processor: its source, then its arguments. The source
         is written as it is (it may hold ${REPO}); only the arguments' $ are doubled."""
-        if module.kind == "move":
+        if processor.kind == "move":
             return "move"                       # phase 4 writes its rules
-        if module.kind == "none":
-            return for_compose(command(["none", *module.arguments]))
-        arguments = for_compose(command(module.arguments))
-        return " ".join(part for part in (module.source, arguments) if part)
+        if processor.kind == "none":
+            return for_compose(command(["none", *processor.arguments]))
+        arguments = for_compose(command(processor.arguments))
+        return " ".join(part for part in (processor.source, arguments) if part)
 
     def folder_sources(self, hopper) -> list[str]:
         """The folders and files its code comes from, named by their paths."""
-        found = [hopper.module.source] if hopper.module.kind == "folder" else []
+        found = [hopper.processor.source] if hopper.processor.kind == "folder" else []
         found += [step[0] for step in hopper.steps if step and step[0].startswith("/")]
         return found
 
@@ -185,23 +185,23 @@ class Builder:
 
     def rules(self, plan: Plan) -> None:
         hopper = self.stack.hopper(plan.name)
-        module = plan.hopper.module
+        processor = plan.hopper.processor
         output = plan.output
-        if module.kind != "move":
+        if processor.kind != "move":
             if plan.rules:
-                self.problem(f"#{plan.name} runs @{module.name}, not @move: glob lines are move's rules, "
-                             f"so its globs ({' '.join(plan.rules[0].globs)}) do nothing; its module "
+                self.problem(f"#{plan.name} runs @{processor.name}, not @move: glob lines are move's rules, "
+                             f"so its globs ({' '.join(plan.rules[0].globs)}) do nothing; its processor "
                              "decides what goes where", plan.rules[0].line)
             if output is not None and output.template is not None:
                 self.problem(f"${output.name} has fields ({output.template}), which only @move fills: "
-                             f"#{plan.name} runs @{module.name}", plan.said_at.get("output"))
+                             f"#{plan.name} runs @{processor.name}", plan.said_at.get("output"))
             return
         rules: list[blueprint.Rule] = []
         for rule in plan.rules:
             destination = self.destination(plan, rule)
             if destination is not None:
                 rules.append(blueprint.Rule(rule.globs, destination))
-        rules += blueprint.move_rules(module.arguments)
+        rules += blueprint.move_rules(processor.arguments)
         if output is not None and output.template is not None:
             rules.append(blueprint.Rule([], output.template))
         hopper.process = for_compose(blueprint.write_move("move", rules))

@@ -221,9 +221,9 @@ class ErrorTests(unittest.TestCase):
         self.assertError(HEAD + "#a = (@move)\n$in > #a |\n", "the file ends after |")
 
     def test_declarations(self):
-        self.assertError(HEAD + "+x = @move(a)\n", "5:6: +x is a step, but @move is a module")
+        self.assertError(HEAD + "+x = @move(a)\n", "5:6: +x is a step, but @move is a processor")
         self.assertError(HEAD + "#a = ()\n", "5:6: every hopper names its process")
-        self.assertError(HEAD + "#a = (@move @none)\n", "5:13: a hopper runs one module, not 2")
+        self.assertError(HEAD + "#a = (@move @none)\n", "5:13: a hopper runs one processor, not 2")
         self.assertError(HEAD + "@f = @move (x)\n", "5:12: no space between a name and its parentheses")
         self.assertError(HEAD + "#a = (@move) ⋯\n$in > #a\n", "5:14: ⋯ marks what a reading")
         self.assertError(HEAD + "$in = $root(again)\n", "5:1: $in is declared twice (first: line 3)")
@@ -234,6 +234,7 @@ class ErrorTests(unittest.TestCase):
     def test_names(self):
         self.assertError(HEAD + "$in > #nope\n", "5:7: #nope is never declared")
         self.assertError(HEAD + "#a = (@nope)\n$in > #a\n", "5:7: @nope is never declared")
+        self.assertError(HEAD + "#a = (@move +nope)\n$in > #a\n", "5:13: +nope is never declared, and isn't one of hopper's own")
         self.assertError("stack s\n$a = $b(x)\n$b = $a(y)\n#h = (@move)\n$a > #h\n", "bound from itself")
         self.assertEqual(len(errors("stack s\n$a = $b(x)\n$b = $a(y)\n#h = (@move)\n$a > #h\n")), 1)
         self.assertError(HEAD + "@f = nothing\n#a = (@f)\n$in > #a\n",
@@ -320,7 +321,7 @@ class ProblemTests(unittest.TestCase):
                          ["10: #s's *.jpg can't match anything: * on line 9 takes those files first "
                           "(the first match wins)"])
 
-    def test_an_unpinned_module_is_a_warning_once(self):
+    def test_an_unpinned_processor_is_a_warning_once(self):
         text = HEAD + "@f = filebot\n@g = @f(x)\n#a = (@f)\n#b = (@g)\n$in > #a | #b\n"
         self.assertEqual(said(text, "warning"), ["5: @f isn't pinned: its hoppers run whatever its "
                                                  "default branch holds when they start (pin it with :tag)"])
@@ -394,7 +395,7 @@ class WritingTests(unittest.TestCase):
                          [["/steps/stash.py", "x y"]])
         self.assertEqual(as_compose_gives["EXTRA"], "a $b")
 
-    def test_modules_from_repo_from_a_url_and_from_a_folder(self):
+    def test_processors_from_repo_from_a_url_and_from_a_folder(self):
         text = HEAD + "<REPO> = https://gitea.home.lan\n@f = filebot:v1.0\n" \
                       "@u = https://example.org/x.git@v2\n@m = /volume1/docker/hopper/dev/m\n" \
                       "+p = print:v1\n#a = (@f +p)\n#b = (@u)\n#c = (@m)\n$in > #a | #b | #c\n"

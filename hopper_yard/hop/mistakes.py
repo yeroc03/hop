@@ -10,7 +10,7 @@ hop.md keeps two kinds of mistake apart, as hopper-yard does:
 
 and two that never stop anything:
 
-    warning   probably not what was meant (overlapping globs, an unpinned module)
+    warning   probably not what was meant (overlapping globs, an unpinned processor)
     note      worth knowing (a hopper that will receive another's job folders)
 
 Each is said the way compilers say them, at the line it's about:
