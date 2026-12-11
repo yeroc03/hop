@@ -604,5 +604,38 @@ class WrittenFilesTests(unittest.TestCase):
             self.assertTrue(re.fullmatch(rf"# written by hopper-yard from {re.escape(hop.name)}: .*", first), first)
 
 
+class MountsFollowTests(unittest.TestCase):
+    """The hop tab's Edit on a file that's there: a hopper's share follows its
+    folders (a misspelled share, corrected), and a mount added by hand stays."""
+
+    HOP = ("stack lab\n\n$share = /volume2/{share}\n$in = $share(_download)\n$out = $share(sorted)\n"
+           "#movies = (@move)\n$in > #movies > $out\n")
+
+    def volumes(self, text):
+        return ComposeFile(text).volumes("movies")
+
+    def test_a_corrected_share_replaces_the_misspelled_one_where_it_was(self):
+        wrong = compile_hop(self.HOP.format(share="moovies"), "lab.hop").text
+        self.assertIn(("/volume2/moovies", "/volume2/moovies"), self.volumes(wrong))
+        right = compile_hop(self.HOP.format(share="movies"), "lab.hop", onto=wrong).text
+        before, after = self.volumes(wrong), self.volumes(right)
+        at = before.index(("/volume2/moovies", "/volume2/moovies"))
+        self.assertEqual(after[at], ("/volume2/movies", "/volume2/movies"))
+        self.assertEqual(len(after), len(before))
+        self.assertNotIn("moovies", right)
+
+    def test_a_mount_added_by_hand_stays(self):
+        wrong = compile_hop(self.HOP.format(share="moovies"), "lab.hop").text
+        compose = ComposeFile(wrong)
+        compose.add_volume("movies", "/volume1/docker/extra:/volume1/docker/extra")
+        right = compile_hop(self.HOP.format(share="movies"), "lab.hop", onto=compose.text()).text
+        self.assertIn(("/volume1/docker/extra", "/volume1/docker/extra"), self.volumes(right))
+        self.assertIn(("/volume2/movies", "/volume2/movies"), self.volumes(right))
+
+    def test_unchanged_the_file_comes_back_as_it_was(self):
+        text = compile_hop(self.HOP.format(share="movies"), "lab.hop").text
+        self.assertEqual(compile_hop(self.HOP.format(share="movies"), "lab.hop", onto=text).text, text)
+
+
 if __name__ == "__main__":
     unittest.main()

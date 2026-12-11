@@ -201,6 +201,14 @@ class ComposeFile:
         else:
             node.as_sequence().append(volume)
 
+    def set_volume(self, service: str, index: int, volume: str) -> None:
+        """Replace one of a service's volumes where it is, in compose's short form."""
+        self._service(service).get("volumes").as_sequence().set(index, volume)
+
+    def remove_volume(self, service: str, index: int) -> None:
+        """Take one of a service's volumes out."""
+        self._service(service).get("volumes").as_sequence().pop(index)
+
     # -- finding nodes -------------------------------------------------------------------
 
     def _services(self):
