@@ -14,8 +14,8 @@ the other's.
 
 hopper's own processors, @move and @none, are declared before the file
 starts. A step that's never declared is one of hopper's own (+delete,
-+cleanup, +notify, +jellyfin, +webhook): its name is passed on as it is. A
-step declared from a source (+print = print:v1) is a postprocessor.
++cleanup, +notify): its name is passed on as it is. A step declared from a
+source (+print = print:v1, +jellyfin = jellyfin:v1.0) is a postprocessor.
 
 A short name is written through its organization's stack variable: a
 processor's ${PROCESSORS}/filebot.git@v1, a postprocessor's

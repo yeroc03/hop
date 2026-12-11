@@ -17,6 +17,7 @@ $retry    = $share(_retry)
 
 +tv_cleanup = +cleanup(*.nfo *.sfv *.srr *.url *.lnk *.exe *.md5 *.par2 Thumbs.db .DS_Store
                        *.txt *.jpg *.jpeg *.png *.srt *.sub *.idx *sample.* *sample/** *trailer.* *trailer/**)
++jellyfin = jellyfin
 
 // Syncthing owns _download: no delete
 #tv    = (@filebot_tv +tv_cleanup +jellyfin +notify)

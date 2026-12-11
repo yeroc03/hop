@@ -12,6 +12,7 @@ $unsorted = $share(_unsorted)
 @filebot       = filebot
 @filebot_tv    = @filebot(TheTVDB "{ny}/{n} - {s00e00} - {t}")
 @filebot_anime = @filebot(AniDB "{ny}/{n} - {e} - {t}" --lang en)
++jellyfin = jellyfin
 
 #tv    = (@filebot_tv +cleanup +jellyfin +notify)
 #anime = (@filebot_anime +jellyfin +notify)

@@ -92,7 +92,7 @@ class OneChangeTests(unittest.TestCase):
         removed, added = changed_lines(text, write_stack(stack))
         self.assertEqual(added, ["      HOPPER_POSTPROCESS: cleanup; jellyfin"])
         self.assertEqual(removed, ["      HOPPER_POSTPROCESS: >-", "        cleanup;",
-                                   "        notify;", "        jellyfin"])
+                                   "        notify;", "        ${POSTPROCESSORS}/jellyfin.git"])
 
 
 class StackLevelTests(unittest.TestCase):
@@ -134,7 +134,7 @@ class ReadingTests(unittest.TestCase):
                                          '--file-filter "f.video && minutes >= 3" -non-strict')
         self.assertEqual(movies.arguments, ["TheMovieDB", "{ny} {vf}", "--file-filter",
                                             "f.video && minutes >= 3", "-non-strict"])
-        self.assertEqual(movies.steps, [["cleanup"], ["notify"], ["jellyfin"]])
+        self.assertEqual(movies.steps, [["cleanup"], ["notify"], ["${POSTPROCESSORS}/jellyfin.git"]])
         self.assertEqual(movies.processor, "${PROCESSORS}/filebot.git (unpinned)")
 
 
