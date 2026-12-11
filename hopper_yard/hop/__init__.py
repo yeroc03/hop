@@ -24,12 +24,12 @@ written but Check and Deploy refuse it. Warnings and notes never stop anything.
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Callable
 
 from .. import blueprint
 from ..compose import ComposeFile
-from ..model import Stack
+from ..model import Mount, Stack
 from ..templates import DEFAULT_SETUP, Setup
 from ..translate import read_stack, write_stack
 from .build import Built, build, for_compose
@@ -139,9 +139,12 @@ def write_onto(built: Built, text: str, setup: Setup) -> str:
     if before.name is None and stack.name == UNNAMED:
         stack.name = None                    # a file without a name: the printer's stand-in
     compose = ComposeFile(write_stack(stack, setup))
+    old_by_service = {old.service: old for old in before.hoppers}
     for hopper in stack.hoppers:
         settings = built.settings.get(hopper.name, {})
         now = compose.environment(hopper.service)
+        if hopper.service in old_by_service:
+            move_mounts(compose, hopper, old_by_service[hopper.service])
         if hopper.service in services_before:
             said, _ = own_settings(now)
             for name in said.keys() - settings.keys():
@@ -150,6 +153,40 @@ def write_onto(built: Built, text: str, setup: Setup) -> str:
             if now.get(name) != for_compose(value):         # the same value keeps its quoting and lines
                 compose.set_variable(hopper.service, name, for_compose(value))
     return compose.text()
+
+
+def move_mounts(compose: ComposeFile, hopper, old) -> None:
+    """An existing hopper's shares follow its folders: a share it mounted for a
+    folder it no longer has (a misspelled one, corrected in the .hop) is
+    replaced where it was by the one its folders are in now, or taken out;
+    one they need that's missing is added. Only mounts at their own path are
+    shares; and only a share that held one of the hopper's old folders and
+    holds none of its new ones is replaced, so a mount added by hand for
+    something else stays."""
+    def folders(of) -> list[PurePosixPath]:
+        found = [of.input_folder, of.output_folder, of.unprocessed_folder]
+        if of.workspace:
+            found.append(PurePosixPath(of.workspace))
+        return [folder for folder in found if folder is not None]
+
+    def holds(source: str, folder: PurePosixPath) -> bool:
+        return folder == PurePosixPath(source) or folder.is_relative_to(PurePosixPath(source))
+
+    before, after = folders(old), folders(hopper)
+    needed = [mount.source for mount in hopper.mounts if mount.source == mount.target]
+    present = [(index, Mount(source, target).source) for index, (source, target)
+               in enumerate(compose.volumes(hopper.service))]
+    own = {source for _, source in present}
+    missing = [source for source in needed if source not in own]
+    stale = [index for index, source in present
+             if source not in needed and any(holds(source, folder) for folder in before)
+             and not any(holds(source, folder) for folder in after)]
+    for index, source in zip(stale, missing):
+        compose.set_volume(hopper.service, index, f"{source}:{source}")
+    for index in reversed(stale[len(missing):]):
+        compose.remove_volume(hopper.service, index)
+    for source in missing[len(stale):]:
+        compose.add_volume(hopper.service, f"{source}:{source}")
 
 
 def keep_as_written(stack: Stack, before: Stack) -> None:
