@@ -139,6 +139,44 @@ class ComposeFile:
         else:
             environment[place] = f"{name}={value}"
 
+    # -- the env files a service reads (env_file:) ---------------------------------------
+
+    def use_env_file(self, old: str | None, new: str) -> list[str]:
+        """Every service that reads old (env_file:) reads new instead, in the
+        form the file already uses (one name, or a list, whose other entries
+        stay). With old None, or read by no service, every service reads new
+        (env_file: added where it isn't). Returns the services changed."""
+        changed = []
+        readers = [name for name in self.service_names() if old is not None and old in self._env_files(name)]
+        for name in readers or self.service_names():
+            service = self._service(name)
+            node = service.get("env_file")
+            if node is None:
+                if "env_file" in self.service(name):
+                    raise ComposeError(f"{name}'s env_file comes from a shared block (<<:): change it there")
+                service["env_file"] = new
+            elif node.is_sequence():
+                items = node.as_sequence()
+                written = items.to_python()
+                for place, item in enumerate(written):
+                    if isinstance(item, dict) and item.get("path") == old:
+                        items[place] = {**item, "path": new}
+                    elif str(item) == old:
+                        items[place] = new
+                if not readers and new not in self._env_files(name):
+                    items.append(new)
+            else:
+                service["env_file"] = new
+            changed.append(name)
+        return changed
+
+    def _env_files(self, service: str) -> list[str]:
+        written = self.service(service).get("env_file")
+        if written is None:
+            return []
+        items = written if isinstance(written, list) else [written]
+        return [str(item.get("path") if isinstance(item, dict) else item) for item in items]
+
     # -- a service's volumes -------------------------------------------------------------
 
     def volumes(self, service: str) -> list[tuple[str, str]]:
