@@ -5,7 +5,7 @@ stack movies
 
 @filebot = filebot:v1.0
 @ffmpeg  = ffmpeg:v1.0
-+jellyfin = jellyfin
++jellyfin = jellyfin:v1.0
 
 $movies    = <MOVIES>
 $downloads = $movies(_download)
