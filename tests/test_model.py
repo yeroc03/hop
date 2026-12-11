@@ -91,7 +91,7 @@ class HopperTests(unittest.TestCase):
 
     def test_steps(self):
         chain = read_stack(stack_text("made/chain.yaml"))
-        self.assertEqual(chain.hopper("movies").steps, [["cleanup"], ["notify"], ["jellyfin"]])
+        self.assertEqual(chain.hopper("movies").steps, [["cleanup"], ["notify"], ["${POSTPROCESSORS}/jellyfin.git"]])
         self.assertIsNone(chain.hopper("encode").steps)          # unset: no steps
 
     def test_shares(self):

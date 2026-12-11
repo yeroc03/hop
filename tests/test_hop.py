@@ -331,7 +331,7 @@ class ProblemTests(unittest.TestCase):
     def test_taking_from_a_set_aside_folder_is_a_note(self):
         found = said((HOP / "tv.hop").read_text(), "note")
         self.assertEqual(len(found), 1)
-        self.assertTrue(found[0].startswith("28: #anime watches $retry, where #tv sets aside"))
+        self.assertTrue(found[0].startswith("29: #anime watches $retry, where #tv sets aside"))
 
     def test_a_missing_env_file_is_a_warning(self):
         with tempfile.TemporaryDirectory() as folder:

@@ -49,7 +49,7 @@ services:
       HOPPER_POSTPROCESS: >-
         cleanup;
         notify;
-        jellyfin
+        ${POSTPROCESSORS}/jellyfin.git
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - /volume1/docker/hopper/media/movies/data:/data
@@ -102,7 +102,7 @@ services:
       HOPPER_POSTPROCESS: >-
         cleanup;
         notify;
-        jellyfin
+        ${POSTPROCESSORS}/jellyfin.git
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - /volume1/docker/hopper/media/tv/data:/data

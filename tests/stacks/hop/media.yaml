@@ -56,7 +56,7 @@ services:
       HOPPER_POSTPROCESS: |-
         cleanup;
         notify;
-        jellyfin
+        ${POSTPROCESSORS}/jellyfin.git
       CLEANUP_PATTERNS: '*.nfo *.sfv *.srr *.url *.lnk *.exe *.md5 *.par2 Thumbs.db .DS_Store *.txt *.jpg *.jpeg *.png *.srt *.sub *.idx *sample.* *sample/** *trailer.* *trailer/**'
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
@@ -101,7 +101,7 @@ services:
       HOPPER_POSTPROCESS: |-
         cleanup;
         notify;
-        jellyfin
+        ${POSTPROCESSORS}/jellyfin.git
       CLEANUP_PATTERNS: '*.nfo *.sfv *.srr *.url *.lnk *.exe *.md5 *.par2 Thumbs.db .DS_Store *.txt *.jpg *.jpeg *.png *.srt *.sub *.idx *sample.* *sample/** *trailer.* *trailer/**'
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
