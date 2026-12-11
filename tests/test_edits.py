@@ -129,11 +129,11 @@ class ConnectTests(unittest.TestCase):
         self.assertEqual(removed, ["      HOPPER_INPUT: /volume2/movies/_download",
                                    "      HOPPER_UNPROCESSED: _unsorted",
                                    "      HOPPER_POSTPROCESS: >-",
-                                   "        jellyfin"])
+                                   "        ${POSTPROCESSORS}/jellyfin.git"])
         self.assertIn("      HOPPER_INPUT: /volume2/movies/.hopperyard/media/pass/filter", added)
         self.assertIn("      HOPPER_WORKSPACE: /volume2/movies/.hopper/movies", added)
         # movies now takes from the yard: it deletes what it takes, its steps one a line
-        self.assertEqual(movies.postprocess, "cleanup;\nnotify;\njellyfin;\ndelete")
+        self.assertEqual(movies.postprocess, "cleanup;\nnotify;\n${POSTPROCESSORS}/jellyfin.git;\ndelete")
         self.assertIn("      HOPPER_POSTPROCESS: |-", added)
 
     def test_fan_out(self):

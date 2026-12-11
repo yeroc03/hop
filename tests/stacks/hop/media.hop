@@ -8,6 +8,7 @@ env   stack.env
 @ebook   = ebook
 @beets   = beets
 +calibre_add = calibre-add
++jellyfin    = jellyfin
 
 @filebot_tmdb = @filebot(TheMovieDB "{ny} {vf}" --file-filter "f.video && minutes >= 3")
 @filebot_tvdb = @filebot(TheTVDB "{n}/{n} - {s00e00} - {t}" --file-filter "f.video && minutes >= 3")

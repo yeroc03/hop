@@ -32,7 +32,7 @@ services:
       HOPPER_PROCESS: "${PROCESSORS}/filebot.git TheTVDB '{ny}/{n} - {s00e00} - {t}'"
       HOPPER_POSTPROCESS: |-
         cleanup;
-        jellyfin;
+        ${POSTPROCESSORS}/jellyfin.git;
         notify
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
@@ -76,7 +76,7 @@ services:
       HOPPER_PROCESS: "${PROCESSORS}/filebot.git AniDB '{ny}/{n} - {e} - {t}' --lang en"
       HOPPER_POSTPROCESS: |-
         delete;
-        jellyfin;
+        ${POSTPROCESSORS}/jellyfin.git;
         notify
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock

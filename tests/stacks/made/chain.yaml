@@ -46,7 +46,7 @@ services:
       HOPPER_UNPROCESSED: /volume2/movies/_unsorted
       HOPPER_WORKSPACE: /volume2/movies/.hopper/movies
       HOPPER_PROCESS: '${PROCESSORS}/filebot.git@v1.3 TheMovieDB "{ny} {vf}"'
-      HOPPER_POSTPROCESS: cleanup; notify; jellyfin
+      HOPPER_POSTPROCESS: cleanup; notify; ${POSTPROCESSORS}/jellyfin.git
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - /volume1/docker/hopper/chain/movies/data:/data
