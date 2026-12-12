@@ -9,6 +9,7 @@ hopper image (design rule 3), which isn't done here yet.
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 
@@ -240,20 +241,49 @@ def move_rules(stack: Stack) -> list[Problem]:
                                     "arrived, outside its branches, where no hopper takes it: give "
                                     "it a rule into each branch", [hopper.label]))
             continue
+        reached = set()
         for rule in rules:
             where = rule.destination.split("/", 1)[0] if rule.destination else None
             if where is not None and blueprint.is_template(where):
-                continue                    # the branch comes from a field: can't tell
+                branches = chosen_branches(where)
+                if branches is None:
+                    reached = None              # the branch comes from another field: can't tell
+                    continue
+                for branch in branches:
+                    if branch not in watched:
+                        problems.append(Problem(f"{hopper.label}'s {where} chooses {branch}, which no "
+                                                f"hopper takes from ({', '.join(sorted(watched))}): add one, "
+                                                "or choose from fewer", [hopper.label]))
+                if reached is not None:
+                    reached |= set(branches)
+                continue
+            if reached is not None and where is not None:
+                reached.add(where)
             if where not in watched:
                 placed = rule.destination or "where they arrived"
                 problems.append(Problem(f"{hopper.label} moves {' '.join(rule.globs) or 'every file left'} "
                                         f"to {placed}, outside its branches ({', '.join(sorted(watched))}), "
                                         "where no hopper takes them", [hopper.label]))
         for branch in sorted(watched):
-            if not any((rule.destination or "").split("/", 1)[0] == branch for rule in rules):
+            if reached is None:
+                break                           # a field we can't read decides: say nothing
+            if branch not in reached:
                 problems.append(Problem(f"{hopper.label} has no move rule into its branch {branch}, "
                                         "so nothing reaches it", [hopper.label]))
     return problems
+
+
+CHOOSE = re.compile(r"\{choose:(\d+)\}")
+
+
+def chosen_branches(where: str) -> list[str] | None:
+    """The branches a destination's first folder can be when its only field is
+    move's {choose:N} (enc{choose:3}: enc0, enc1, enc2), or None when another
+    field decides it, which can't be told from here."""
+    found = CHOOSE.findall(where)
+    if len(found) != 1 or blueprint.is_template(CHOOSE.sub("", where)):
+        return None
+    return [CHOOSE.sub(str(number), where) for number in range(int(found[0]))]
 
 
 CHECKS = (stack_name, hopper_names, inputs, one_watcher, nested_watchers, circles, own_path, one_share,
