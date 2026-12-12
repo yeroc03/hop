@@ -154,6 +154,22 @@ class ConnectTests(unittest.TestCase):
         edits.change_hopper(stack, "filter", {"process": "move *.mkv long/{name} *.mp4 short/{name}"})
         self.assertEqual(problems(stack), [])
 
+    def test_fan_out_by_choose(self):
+        # move's {choose:N} spreads releases over N branches: enc{choose:3} is enc0, enc1, enc2
+        stack = movies_stack()
+        edits.remove_hopper(stack, "movies")
+        for n in range(3):
+            edits.add_hopper(stack, f"enc{n}", MOVIES, output=f"{MOVIES}/encoded")
+            edits.connect(stack, "filter", f"enc{n}", branch=f"enc{n}")
+        edits.change_hopper(stack, "filter", {"process": "move *.mkv enc{choose:3}/{parent}/{name}"})
+        self.assertEqual(problems(stack), [])
+        edits.change_hopper(stack, "filter", {"process": "move *.mkv enc{choose:4}/{parent}/{name}"})
+        self.assertEqual(problems(stack), [
+            "filter's enc{choose:4} chooses enc3, which no hopper takes from (enc0, enc1, enc2): "
+            "add one, or choose from fewer"])
+        edits.change_hopper(stack, "filter", {"process": "move *.mkv enc{choose:2}/{parent}/{name}"})
+        self.assertEqual(problems(stack), ["filter has no move rule into its branch enc2, so nothing reaches it"])
+
     def test_fan_out_from_a_hopper_already_feeding_one(self):
         stack = movies_stack()
         edits.add_hopper(stack, "shorts", MOVIES)
