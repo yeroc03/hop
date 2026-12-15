@@ -7,7 +7,7 @@ compose accepts it.
 import unittest
 
 from helpers import STACKS, changed_lines, compose_problem, stack_text
-from hopper_yard import edits
+from hopper_yard import edits, templates
 from hopper_yard.checks import check_stack
 from hopper_yard.edits import EditError
 from hopper_yard.translate import read_stack, write_stack
@@ -36,6 +36,24 @@ class NewStackTests(unittest.TestCase):
         self.assertEqual((stack.name, stack.file, stack.web_ui, stack.hoppers), ("films", "films.yaml", "web-ui", []))
         self.assertIsNone(compose_problem(write_stack(stack), STACKS / "nas"))
         self.assertIn('command: ["--root", "/volume1/docker/hopper/films"]', stack.source)
+
+    def test_images_from_a_registry(self):
+        # REGISTRY in hopper-yard's .env: new web UIs and hoppers are written with
+        # the registry's full names, and still read back as a web UI and hoppers.
+        for registry in ("gitea.home.lan/hopper", "gitea.home.lan/hopper/", "http://gitea.home.lan/hopper/"):
+            setup = templates.with_registry(templates.DEFAULT_SETUP, registry)
+            stack = edits.new_stack("films", "films.yaml", setup)
+            edits.add_hopper(stack, "movies", MOVIES, input=f"{MOVIES}/_download", setup=setup)
+            text = write_stack(stack, setup)
+            self.assertIn("image: gitea.home.lan/hopper/hopper-web:latest\n", text)
+            self.assertIn("image: gitea.home.lan/hopper/hopper:latest\n", text)
+            again = read_stack(text, "films.yaml")
+            self.assertEqual((again.web_ui, [h.name for h in again.hoppers]), ("web-ui", ["movies"]))
+            self.assertIsNone(compose_problem(text, STACKS / "nas"))
+
+    def test_no_registry_writes_the_images_built_here(self):
+        self.assertIs(templates.with_registry(templates.DEFAULT_SETUP, " "), templates.DEFAULT_SETUP)
+        self.assertIn("image: hopper-web:latest\n", write_stack(edits.new_stack("films", "films.yaml")))
 
     def test_a_stack_name_compose_refuses(self):
         with self.assertRaises(EditError):

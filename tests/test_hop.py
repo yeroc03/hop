@@ -559,6 +559,16 @@ class CommandTests(unittest.TestCase):
         status, out, err = self.new("--print", str(self.folder / "little.hop"))
         self.assertEqual((status, out), (0, before))
 
+    def test_registry_names_the_images(self):
+        status, out, err = self.new("--print", "--registry", "gitea.home.lan/hopper/", str(self.folder / "little.hop"))
+        self.assertEqual(status, 0, err)
+        self.assertIn("image: gitea.home.lan/hopper/hopper:latest\n", out)
+        self.assertIn("image: gitea.home.lan/hopper/hopper-web:latest\n", out)
+        self.addCleanup(os.environ.pop, "HOPPER_YARD_REGISTRY", None)
+        os.environ["HOPPER_YARD_REGISTRY"] = "gitea.home.lan/hopper"     # as compose.yaml sets it
+        status, again, err = self.new("--print", str(self.folder / "little.hop"))
+        self.assertEqual(again, out)
+
     def test_errors_say_where_and_write_nothing(self):
         (self.folder / "bad.hop").write_text("stack bad\n$in > #nope\n")
         status, out, err = self.new(str(self.folder / "bad.hop"))
