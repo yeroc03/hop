@@ -9,7 +9,7 @@ compose.py, which quotes them as YAML needs.
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from . import blueprint
 from .compose import ComposeFile
@@ -27,6 +27,18 @@ class Setup:
 
 
 DEFAULT_SETUP = Setup()
+
+
+def with_registry(setup: Setup, registry: str) -> Setup:
+    """The setup with new hoppers and web UIs pulled from a registry:
+    "gitea.home.lan/hopper" -> image gitea.home.lan/hopper/hopper:latest and
+    gitea.home.lan/hopper/hopper-web:latest. Empty: the bare names, images
+    built on this host. A scheme (http://) is dropped: Docker names have none."""
+    prefix = registry.strip().split("://", 1)[-1].strip("/")
+    if not prefix:
+        return setup
+    return replace(setup, image=f"{prefix}/{blueprint.HOPPER_IMAGE}:latest",
+                   web_image=f"{prefix}/{blueprint.WEB_IMAGE}:latest")
 
 
 def next_web_port(texts: list[str], first: int = DEFAULT_SETUP.web_port) -> int:
