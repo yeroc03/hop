@@ -71,6 +71,9 @@ CONTAINER_VARIABLES = (
     ("TZ", "the time zone for times in logs and job names (America/New_York)", False, False),
     ("APPRISE_URLS", "where hopper's messages go, as Apprise URLs (gotify://HOST/TOKEN); "
                      "the notify step needs it", False, True),
+    ("APPRISE_URGENT_URLS", "where failures go instead, when it's set: the same places at a "
+                            "higher priority (gotify://HOST/TOKEN?priority=high), or others",
+     False, True),
     ("YARD_URL", "hopper-yard's address: the stack's web UI links back here", False, False),
     ("HOPPER_GIT_TOKEN", "a read-only Gitea token for processors and postprocessors in "
                          "private repositories; only hoppers that name one use it", False, True),
