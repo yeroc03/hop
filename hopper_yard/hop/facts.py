@@ -14,7 +14,7 @@ with (hop-compiler.md: "can compose say it?").
     #a | #b             a Pipe; with globs, also a Rule, into b's branch
     #a 2| #b            a Pipe from a's unprocessed exit (aside)
 
-Then the stack's defaults (default > $x 2> $y) fill in what each hopper left
+Then the stack's defaults (default ^p > $x 2> $y) fill in what each hopper left
 unwritten, and only that: no default is ever made up here.
 """
 from __future__ import annotations
@@ -58,6 +58,7 @@ class Plan:
     lines: list[int] = field(default_factory=list)           # the graph lines it's on
     said_at: dict[str, int] = field(default_factory=dict)    # "input", "output", "aside" -> line
     defaulted: list[str] = field(default_factory=list)       # "output", "aside": from default
+    preprocessor: dict[str, str] = field(default_factory=dict)  # the settings its ^ gives, or the stack's
 
     @property
     def name(self) -> str:
@@ -193,6 +194,8 @@ class Gatherer:
         fill = self.program.defaults.get("fill")
         aside = self.program.defaults.get("aside")
         for plan in self.plans.values():
+            own = plan.hopper.preprocessor
+            plan.preprocessor = (self.names.default_preprocessor or {}) if own is None else own
             if fill is not None and plan.output is None and not plan.pipes:
                 plan.output = self.names.folders[fill.text]
                 plan.said_at["output"] = fill.line

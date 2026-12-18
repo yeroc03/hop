@@ -28,7 +28,7 @@ from hopper_yard.hop.tokens import tokens
 from hopper_yard.templates import next_web_port
 from hopper_yard.model import Mount
 from hopper_yard.translate import read_stack, write_stack
-from hopper import contract
+from hopper import config, contract
 
 HOP = STACKS / "hop"
 FAKE_DOCKER = Path(__file__).resolve().parent / "bin" / "docker"
@@ -188,6 +188,20 @@ class TokenTests(unittest.TestCase):
         found = [t.text for t in tokens("$x = $r(a/{mtime:%Y %m}/{name}) ; #s *.[jJ]pg > $x") if t.kind == "word"]
         self.assertEqual(found, ["a/{mtime:%Y %m}/{name}", "*.[jJ]pg"])
 
+    def test_1_and_its_arrow_are_one_operator_as_in_the_shell(self):
+        self.assertEqual(self.kinds("#a 1> $x"), [("hopper", "a"), ("fill", "1>"), ("folder", "x")])
+        self.assertEqual(self.kinds("#a 1| #b"), [("hopper", "a"), ("pipe", "1|"), ("hopper", "b")])
+        self.assertEqual(self.kinds("#a 1 | #b")[1:3], [("word", "1"), ("pipe", "|")])
+        self.assertEqual(self.kinds("#a 1|\n#b")[1:], [("pipe", "1|"), ("hopper", "b")])     # goes on, as | does
+        for text, word in (("#a 1 > $x", "1"), ("#a *.mp1> $x", "*.mp1"), ("#a 11> $x", "11"), ('#a "1"> $x', "1")):
+            with self.subTest(text):                    # a glob, then >
+                self.assertEqual(self.kinds(text)[1:3], [("word", word), ("fill", ">")])
+
+    def test_a_preprocessors_name(self):
+        self.assertEqual(self.kinds("^patient = ^default(--quiet 10m)"), [
+            ("preprocessor", "patient"), ("equals", "="), ("preprocessor", "default"), ("open", "("),
+            ("word", "--quiet"), ("word", "10m"), ("close", ")")])
+
     def test_comments_are_whole_lines_and_pipes_continue(self):
         text = "// a note\n$a > #b |\n// between\n  #c\n#c > $d ; #c 2> $e\n"
         statements = " ".join(t.raw or ";" for t in tokens(text))
@@ -258,6 +272,39 @@ class ErrorTests(unittest.TestCase):
         self.assertError(HEAD + "#a = (@move HOPPER_GIT_TOKEN=x)\n$in > #a\n", "is a secret")
         self.assertError(HEAD + "#a = (@move A=1 A=2)\n$in > #a\n", "A is set twice")
 
+    def test_preprocessors(self):
+        self.assertError(HEAD + "#a = (^nope @move)\n$in > #a\n", "5:7: ^nope is never declared")
+        self.assertError(HEAD + "default ^nope\n", "5:9: ^nope is never declared")
+        self.assertError(HEAD + "^default = ^default(--quiet 5m)\n", "5:1: ^default is declared twice (first: hopper's own)")
+        self.assertError(HEAD + "^fast = fastintake:v1\n", "5:9: hopper has one preprocessor, ^default")
+        self.assertError(HEAD + "^p = @move(x)\n", "5:6: ^p is a preprocessor, but @move is a processor")
+        self.assertError(HEAD + "^a = ^b(--quiet 5m)\n^b = ^a(--quiet 6m)\n", "bound from itself")
+        self.assertError(HEAD + "#a = (^ @move)\n", "5:7: a sigil is always followed by a name (^name)")
+        self.assertError(HEAD + "#a = (@move ^default)\n$in > #a\n", "5:13: a preprocessor goes first")
+        self.assertError(HEAD + "#a = (^default ^default @move)\n$in > #a\n", "5:16: a hopper has one preprocessor")
+        self.assertError(HEAD + "#a = (^default)\n$in > #a\n", "5:6: every hopper names its process")
+        self.assertError(HEAD + "default ^default ^default\n", "5:18: the stack's default preprocessor is already")
+
+    def test_a_preprocessors_parameters(self):
+        for given, expected in (
+                ("--quite 5m", "5:15: --quite isn't one of ^default's parameters: they're --quiet, --stalled"),
+                ("10m", "5:15: 10m isn't one of ^default's parameters"),
+                ("--quiet", "5:15: --quiet is followed by its value"),
+                ("--quiet --scan 5s", "5:15: --quiet is followed by its value"),
+                ("--quiet 5m --quiet 6m", "5:26: --quiet is given twice"),
+                ("--quiet 120", "5:23: --quiet is a time, a whole number and its unit (90s, 10m, 2h), not 120"),
+                ("--quiet soon", "5:23: --quiet is a time"),
+                ("--quiet 0s", "5:23: --quiet must be at least 1"),
+                ("--stalled 90s", "5:25: --stalled is in whole minutes, not 90s"),
+                ("--max-files many", "5:27: --max-files must be a whole number, not 'many'"),
+                ("--staging teleport", "5:25: --staging must be one of reflink, reflink-or-copy, copy"),
+                ("--first-scan later", "5:28: --first-scan must be"),
+                ('--temp-patterns ""', "5:31: --temp-patterns has no value")):
+            with self.subTest(given):
+                self.assertError(HEAD + f"^p = ^default({given})\n#a = (^p @move)\n$in > #a\n", expected)
+        self.assertError(HEAD + "#a = (^default(--max-files 5) @move HOPPER_MAX_FILES=6)\n$in > #a\n",
+                         "5:37: HOPPER_MAX_FILES is set twice: ^default gives it too")
+
     def test_graph_lines(self):
         self.assertError(HEAD + "hello world\n", "5:1: a line is a keyword")
         self.assertError(HEAD + "#a = (@move)\n#a\n", "6:1: #a alone says nothing")
@@ -286,6 +333,101 @@ class ErrorTests(unittest.TestCase):
     def test_a_required_variable_needs_a_value(self):
         self.assertError("stack s\n<NOPE>\n$r = <NOPE>\n$in = $r(in)\n#a = (@move)\n$in > #a\n",
                          "2:None: <NOPE> is required, and stack.env gives it no value")
+
+
+class PreprocessorTests(unittest.TestCase):
+    """^: hopper's own preprocessor, its parameters as hopper's settings."""
+
+    def settings(self, hop: str, name: str = "a") -> dict[str, str]:
+        """What a hopper is given beyond its shape."""
+        environment = ComposeFile(compiled(HEAD + hop).text).environment(name)
+        return {key: value for key, value in environment.items() if key not in blueprint.SETTINGS}
+
+    def test_each_parameter_is_one_of_hoppers_settings(self):
+        hop = ("^p = ^default(--quiet 10m --stalled 2h --scan=10s --max-files 25 --staging copy --first-scan all "
+               '--temp-patterns "*.part *.tmp")\n#a = (^p @move)\n$in > #a\n')
+        given = self.settings(hop)
+        self.assertEqual(given, {
+            "HOPPER_QUIET_SECONDS": "600", "HOPPER_STALLED_MINUTES": "120", "HOPPER_SCAN_SECONDS": "10",
+            "HOPPER_MAX_FILES": "25", "HOPPER_STAGING": "copy", "HOPPER_FIRST_SCAN": "all",
+            "HOPPER_TEMP_PATTERNS": "*.part *.tmp"})
+        runs = config.load({"HOPPER_NAME": "a", "HOPPER_INPUT": "/volume2/x/_in", **given})     # hopper takes them
+        self.assertEqual((runs.quiet_seconds, runs.stalled_minutes, runs.temp_patterns), (600, 120, ("*.part", "*.tmp")))
+
+    def test_unwritten_it_writes_nothing(self):
+        for hop in ("#a = (@move)\n$in > #a\n", "#a = (^default @move)\n$in > #a\n"):
+            with self.subTest(hop):
+                self.assertEqual(self.settings(hop), {})
+
+    def test_a_binding_goes_over_what_it_binds(self):
+        hop = "^p = ^default(--quiet 10m --stalled 2h)\n^q = ^p(--quiet 5m)\n#a = (^q(--max-files 3) @move)\n$in > #a\n"
+        self.assertEqual(self.settings(hop), {"HOPPER_QUIET_SECONDS": "300", "HOPPER_STALLED_MINUTES": "120",
+                                              "HOPPER_MAX_FILES": "3"})
+
+    def test_the_stacks_default_is_for_hoppers_that_name_none(self):
+        hop = ("default ^p > $out\n^p = ^default(--quiet 10m)\n#a = (@move HOPPER_MAX_FILES=3)\n"
+               "#b = (^default @move)\n#c = (^default(--scan 5s) @move)\n#d = (@move HOPPER_QUIET_SECONDS=30)\n"
+               "$in > #a\n" + "".join(f"$in_{x} = $root({x})\n$in_{x} > #{x}\n" for x in "bcd"))
+        self.assertEqual(self.settings(hop, "a"), {"HOPPER_QUIET_SECONDS": "600", "HOPPER_MAX_FILES": "3"})
+        self.assertEqual(self.settings(hop, "b"), {})                               # opts out
+        self.assertEqual(self.settings(hop, "c"), {"HOPPER_SCAN_SECONDS": "5"})     # its own, instead
+        self.assertEqual(self.settings(hop, "d"), {"HOPPER_QUIET_SECONDS": "30"})   # its own setting wins
+        self.assertEqual(compiled(HEAD + hop).stack.hopper("a").output, "/volume2/x/out")
+
+    def test_printed_and_read_back_every_setting_is_as_it_was(self):
+        for setting, value, printed in (
+                ("HOPPER_QUIET_SECONDS", "600", "(^default(--quiet 10m) @move)"),
+                ("HOPPER_QUIET_SECONDS", "90", "(^default(--quiet 90s) @move)"),
+                ("HOPPER_STALLED_MINUTES", "120", "(^default(--stalled 2h) @move)"),
+                ("HOPPER_MAX_FILES", "25", "(^default(--max-files 25) @move)"),
+                ("HOPPER_TEMP_PATTERNS", "*.part *.tmp", '(^default(--temp-patterns "*.part *.tmp") @move)'),
+                ("HOPPER_QUIET_SECONDS", "0600", "(@move HOPPER_QUIET_SECONDS=0600)"),      # 10m would be 600
+                ("HOPPER_QUIET_SECONDS", "soon", "(@move HOPPER_QUIET_SECONDS=soon)"),      # hopper's to refuse
+                ("HOPPER_MAX_ATTEMPTS", "3", "(@move HOPPER_MAX_ATTEMPTS=3)")):             # not the preprocessor's
+            with self.subTest(setting=setting, value=value):
+                text = compiled(HEAD + f'#a = (@move {setting}="{value}")\n$in > #a\n').text
+                hop = print_hop(read_stack(text), "s.yaml", ComposeFile(text))
+                self.assertIn(f"#a = {printed}", hop)
+                self.assertEqual(compile_hop(hop, "s.hop", onto=text).text, text)
+                self.assertEqual(compiled(hop).text.splitlines()[1:], text.splitlines()[1:])
+
+    def test_taken_out_of_the_hop_its_settings_leave_the_file(self):
+        hop = HEAD + "#a = (^default(--quiet 10m) @move)\n$in > #a\n"
+        text = compiled(hop).text
+        self.assertIn("HOPPER_QUIET_SECONDS", text)
+        again = compile_hop(hop.replace("^default(--quiet 10m) ", ""), "s.hop", onto=text).text
+        self.assertNotIn("HOPPER_QUIET_SECONDS", again)
+
+
+class SpellingTests(unittest.TestCase):
+    """name is stack, environment is env, 1> is >, 1| is |."""
+
+    def test_either_spelling_compiles_to_the_same_file(self):
+        for hop in examples():
+            one = hop.read_text()
+            other = re.sub(r"(?m)^stack ", "name ", one)
+            other = re.sub(r"(?m)^env ", "environment ", other)
+            other = re.sub(r"(?m)^(?!//|[@<])(.*)$", lambda line: re.sub(r"(?<=\s)([>|]) ", r"1\1 ", line[0]), other)
+            with self.subTest(hop.name):
+                self.assertIn(" 1> " if " > " in one else "name ", other)
+                self.assertEqual(compiled(other, file=hop.name).text, compiled(one, file=hop.name).text)
+
+    def test_two_spellings_are_still_one_of_each(self):
+        self.assertIn("2:1: a .hop file is one stack: it's already called a", errors("stack a\nname b\n"))
+        self.assertIn("3:1: the env file is already x.env", errors("name a\nenv x.env\nenvironment y.env\n"))
+        self.assertIn("6:16: the stack's default 1> is already $out",
+                      errors(HEAD + "#a = (@move)\ndefault > $out 1> $in\n$in > #a\n"))
+
+    def test_errors_use_the_word_that_was_written(self):
+        self.assertIn("1:1: name is followed by the stack's name", errors("name\n"))
+        self.assertIn("2:1: environment is followed by the env file's name (stack.env)",
+                      errors("name a\nenvironment\n"))
+
+    def test_a_file_called_1_is_a_glob_with_a_space_or_quotes(self):
+        for line in ("#a 1 > $out", '#a "1"> $out'):
+            with self.subTest(line):
+                self.assertIn("1 {parent}/{name}", compiled(HEAD + f"#a = (@move)\n$in > #a > $out\n{line}\n")
+                              .stack.hopper("a").process)
 
 
 class ProblemTests(unittest.TestCase):
@@ -354,7 +496,9 @@ class PrintingTests(unittest.TestCase):
 
     def test_a_hop_file_is_told_from_a_compose_file_by_its_first_line(self):
         self.assertTrue(looks_like_hop("// notes\n\nstack media\n"))
+        self.assertTrue(looks_like_hop("name media\nenvironment stack.env\n"))
         self.assertFalse(looks_like_hop("# a compose file\nname: media\nservices: {}\n"))
+        self.assertFalse(looks_like_hop("name : media\nservices: {}\n"))
         self.assertFalse(looks_like_hop("stacks: x\n"))
         self.assertFalse(looks_like_hop(""))
 

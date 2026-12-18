@@ -12,8 +12,9 @@ file whose lines are shuffled builds the same stack:
        takers fan out; 2| is connect_aside
     4  move's rules, from the glob lines and | branches, replacing the
        placeholders fan_out wrote (branch_rules)
-    5  a hopper's own settings (FILEBOT_IDS=...), which Hopper has no field
-       for: kept apart here, set on the service once its text is written
+    5  the settings a hopper's preprocessor gives (^default(--quiet 10m)) and
+       its own (FILEBOT_IDS=...), which Hopper has no field for: kept apart
+       here, set on the service once its text is written
 
 Each action runs on behalf of one fact, so an EditError becomes an error at
 that fact's line. What the board's actions derive (chain folders, delete on a
@@ -28,6 +29,7 @@ from .. import blueprint, edits
 from ..edits import EditError
 from ..model import Mount, Stack
 from ..templates import DEFAULT_SETUP, Setup
+from . import preprocessor
 from .facts import Facts, Plan
 from .mistakes import HopError, Mistake
 from .names import Folder, Processor, Names
@@ -41,7 +43,7 @@ def at_its_own_path(path: str, mount: Mount) -> bool:
 @dataclass
 class Built:
     stack: Stack
-    settings: dict[str, dict[str, str]]         # each hopper's own settings, phase 5
+    settings: dict[str, dict[str, str]]         # each hopper's other settings, phase 5
     mistakes: list[Mistake] = field(default_factory=list)
 
 
@@ -98,7 +100,9 @@ class Builder:
             self.pipes(plan)
         for plan in plans:
             self.rules(plan)
-        settings = {plan.name: dict(plan.hopper.settings) for plan in plans if plan.hopper.settings}
+        # a setting written on the hopper itself is over one from the stack's default ^
+        settings = {plan.name: preprocessor.in_order({**plan.preprocessor, **plan.hopper.settings})
+                    for plan in plans}
         return Built(self.stack, settings, self.mistakes)
 
     # -- phase 1: the hoppers ------------------------------------------------------------------

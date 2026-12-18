@@ -1,0 +1,81 @@
+# written by hopper-yard from patient.hop: from here on, this file is the stack
+name: patient
+
+services:
+  web-ui:
+    image: hopper-web:latest
+    container_name: hopper-patient-web-ui
+    restart: unless-stopped        # no init: it handles docker stop itself
+    command: ["--root", "/volume1/docker/hopper/patient"]
+    env_file: stack.env            # it only reads PUID, PGID and TZ
+    ports: ["8380:8380"]
+    volumes:
+      - /volume1/docker/hopper/patient:/volume1/docker/hopper/patient      # finds <hopper>/data/hopper.db inside
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    cap_add: [SETUID, SETGID]      # to become PUID:PGID, then never again
+    security_opt: ["no-new-privileges:true"]
+  music:
+    image: hopper:latest
+    container_name: hopper-patient-music
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 30s
+    env_file:
+      stack.env
+    environment:
+      HOPPER_NAME: music
+      HOPPER_INPUT: /volume2/music/_download
+      HOPPER_OUTPUT: /volume2/music/sorted
+      HOPPER_UNPROCESSED: /volume2/music/_unsorted
+      HOPPER_PROCESS: ${PROCESSORS}/beets.git@v1.0
+      HOPPER_POSTPROCESS: |-
+        cleanup;
+        notify
+      HOPPER_QUIET_SECONDS: '600'
+      HOPPER_STALLED_MINUTES: '120'
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /volume1/docker/hopper/patient/music/data:/data
+      - /volume2/music:/volume2/music
+  books:
+    image: hopper:latest
+    container_name: hopper-patient-books
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 30s
+    env_file:
+      stack.env
+    environment:
+      HOPPER_NAME: books
+      HOPPER_INPUT: /volume2/books/_download
+      HOPPER_OUTPUT: /volume2/books/sorted
+      HOPPER_UNPROCESSED: /volume2/books/_unsorted
+      HOPPER_PROCESS: ${PROCESSORS}/ebook.git@v1.0
+      HOPPER_POSTPROCESS: notify
+      HOPPER_QUIET_SECONDS: '600'
+      HOPPER_STALLED_MINUTES: '120'
+      HOPPER_MAX_FILES: '25'
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /volume1/docker/hopper/patient/books/data:/data
+      - /volume2/books:/volume2/books
+  scans:
+    image: hopper:latest
+    container_name: hopper-patient-scans
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 30s
+    env_file:
+      stack.env
+    environment:
+      HOPPER_NAME: scans
+      HOPPER_INPUT: /volume2/scans/_in
+      HOPPER_OUTPUT: /volume2/scans/sorted
+      HOPPER_PROCESS: move
+      HOPPER_POSTPROCESS: delete
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /volume1/docker/hopper/patient/scans/data:/data
+      - /volume2/scans:/volume2/scans

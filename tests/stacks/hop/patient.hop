@@ -1,0 +1,35 @@
+// How hoppers take work in (^), and hop's second spellings: name for stack,
+// environment for env, 1> for >.
+name patient
+environment stack.env
+
+@beets = beets:v1.0
+@ebook = ebook:v1.0
+
+// an album arrives track by track: wait until it's whole
+^patient = ^default(--quiet 10m --stalled 2h)
+// the same, a few files at a time
+^few     = ^patient(--max-files 25)
+
+$music     = /volume2/music
+$music_in  = $music(_download)
+$music_out = $music(sorted)
+$music_rej = $music(_unsorted)
+$books     = /volume2/books
+$books_in  = $books(_download)
+$books_out = $books(sorted)
+$books_rej = $books(_unsorted)
+$scans     = /volume2/scans
+$scans_in  = $scans(_in)
+$scans_out = $scans(sorted)
+
+#music = (@beets +cleanup +notify)
+#books = (^few @ebook +notify)
+// a scanner writes one file and stops: hopper's own quiet time will do
+#scans = (^default @move +delete)
+
+default ^patient
+
+$music_in > #music 1> $music_out 2> $music_rej
+$books_in > #books 1> $books_out 2> $books_rej
+$scans_in > #scans 1> $scans_out
