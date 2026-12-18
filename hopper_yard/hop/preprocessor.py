@@ -2,7 +2,7 @@
 
 A hopper's preprocessor is everything hopper does before a processor runs:
 noticing files, deciding which are ready and which make a job, and staging
-them. hopper has one, ^default, so it's never swapped for another, only set:
+them. hopper has one, ^base, so it's never swapped for another, only set:
 each of its parameters is one of hopper's settings, called by the setting's
 name in small letters, without its unit.
 
@@ -18,7 +18,7 @@ A time is a whole number and its unit (90s, 10m, 2h): hopper counts some of
 these in seconds and some in minutes, so a bare number would be a guess.
 Whether hopper takes a value is hopper's to say (blueprint.setting_problem).
 
-read turns the words in ^default(...) into settings; written turns settings
+read turns the words in ^base(...) into settings; written turns settings
 back into words, for the printer; in_order is the order they're put in a file.
 """
 from __future__ import annotations
@@ -30,7 +30,7 @@ from .. import blueprint
 from .mistakes import error_at
 from .tokens import Token
 
-DEFAULT = "default"                         # hopper's own, the only one: ^default
+BASE = "base"                               # hopper's own, the only one: ^base, which every other is bound from
 UNITS = {"h": 3600, "m": 60, "s": 1}        # longest first: 7200 is written 2h
 TIME = re.compile(r"(?P<number>[0-9]+)(?P<unit>[smh])")
 
@@ -63,7 +63,7 @@ def read(words: list[Token]) -> dict[str, str]:
         name, equals, text = word.text.partition("=")
         parameter = BY_NAME.get(name)
         if parameter is None:
-            raise error_at(f"{word.raw} isn't one of ^default's parameters: they're {', '.join(BY_NAME)}", word)
+            raise error_at(f"{word.raw} isn't one of ^base's parameters: they're {', '.join(BY_NAME)}", word)
         if parameter.setting in settings:
             raise error_at(f"{name} is given twice", word)
         given = word

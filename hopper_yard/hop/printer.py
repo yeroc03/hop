@@ -21,7 +21,7 @@ hoppers, `#a | #b` (series), `#split *.pdf | #pdfs` (a branch of a fan-out)
 and `#tv 2| #anime` (what one sets aside, another's input). hopper's own
 processors (@move, @none) and steps (+delete, +cleanup ...) are never
 declared. When a ComposeFile is given, each hopper's own settings are printed
-in its parentheses: the preprocessor's as ^default(--max-files 25), first, the
+in its parentheses: the preprocessor's as ^base(--max-files 25), first, the
 rest as they are (CLEANUP_PATTERNS=...), last. Where hop has two spellings,
 stack, env, > and | are the ones printed.
 """
@@ -205,7 +205,7 @@ class Printer:
                                "hop's | and 2| always delete")
         parameters, settings = preprocessor.written(self.settings(hopper))
         if parameters:
-            parts.insert(0, self.call("^" + preprocessor.DEFAULT, parameters))
+            parts.insert(0, self.call("^" + preprocessor.BASE, parameters))
         parts += [f"{name}={quote(value)}" for name, value in settings.items()]
         return f"#{hopper.name} = ({' '.join(parts)})"
 

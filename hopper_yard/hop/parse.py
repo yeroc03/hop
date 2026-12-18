@@ -37,7 +37,7 @@ WHAT = {"hopper": "a hopper", "folder": "a folder", "processor": "a processor", 
 @dataclass
 class Call:
     """A name with any arguments fixed: @filebot(TheMovieDB "{ny} {vf}"), +cleanup(*.nfo),
-    $movies(_download), ^default(--quiet 10m), or just @move."""
+    $movies(_download), ^base(--quiet 10m), or just @move."""
     name: Token
     arguments: list[Token] = field(default_factory=list)
     bound: bool = False         # written with parentheses
@@ -241,8 +241,8 @@ class Statement:
         """The right side of a processor's, step's, folder's or preprocessor's declaration."""
         token = self.peek()
         if name.kind == "preprocessor" and token.kind == "word":
-            raise error_at(f"hopper has one preprocessor, ^default, so it's set, not given a source: "
-                           f"{name.raw} = ^default(--quiet 10m)", token)
+            raise error_at(f"hopper has one preprocessor, ^base, so it's set, not given a source: "
+                           f"{name.raw} = ^base(--quiet 10m)", token)
         if token.kind == "word":            # a source: a processor's, or a postprocessor's
             return self.take()
         if token.kind == "variable":

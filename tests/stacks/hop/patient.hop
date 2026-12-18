@@ -7,7 +7,7 @@ environment stack.env
 @ebook = ebook:v1.0
 
 // an album arrives track by track: wait until it's whole
-^patient = ^default(--quiet 10m --stalled 2h)
+^patient = ^base(--quiet 10m --stalled 2h)
 // the same, a few files at a time
 ^few     = ^patient(--max-files 25)
 
@@ -26,7 +26,7 @@ $scans_out = $scans(sorted)
 #music = (@beets +cleanup +notify)
 #books = (^few @ebook +notify)
 // a scanner writes one file and stops: hopper's own quiet time will do
-#scans = (^default @move +delete)
+#scans = (^base @move +delete)
 
 default ^patient
 
