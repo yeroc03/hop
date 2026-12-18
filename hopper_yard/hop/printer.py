@@ -20,8 +20,10 @@ Chain folders (.hopperyard/STACK/...) aren't named: they're the lines between
 hoppers, `#a | #b` (series), `#split *.pdf | #pdfs` (a branch of a fan-out)
 and `#tv 2| #anime` (what one sets aside, another's input). hopper's own
 processors (@move, @none) and steps (+delete, +cleanup ...) are never
-declared. Each hopper's own settings (HOPPER_MAX_FILES, CLEANUP_PATTERNS ...)
-are printed in its parentheses when a ComposeFile is given.
+declared. When a ComposeFile is given, each hopper's own settings are printed
+in its parentheses: the preprocessor's as ^default(--max-files 25), first, the
+rest as they are (CLEANUP_PATTERNS=...), last. Where hop has two spellings,
+stack, env and > are the ones printed.
 """
 from __future__ import annotations
 
@@ -34,6 +36,7 @@ from hopper import contract
 from .. import blueprint
 from ..compose import ComposeFile
 from ..model import ASIDE, YARD_FOLDER, Hopper, Stack
+from . import preprocessor
 
 VARIABLE = re.compile(r"^\$\{(?P<name>[A-Za-z_][A-Za-z0-9_]*)(?:(?P<how>:-|:\?)(?P<default>[^}]*))?\}")
 SPECIAL = re.compile(r"""[\s()>|,;"'#]""")
@@ -47,7 +50,7 @@ def print_hop(stack: Stack, file: str | None = None, compose: ComposeFile | None
 
 def quote(word: str) -> str:
     """A word as hop reads it back: in double quotes when it has to be."""
-    if word and not SPECIAL.search(word) and word[0] not in "$@#+<":
+    if word and not SPECIAL.search(word) and word[0] not in "$@#+^<":
         return word
     return '"' + word.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
@@ -200,7 +203,10 @@ class Printer:
                                                         for step in steps):
             self.unsaid.append(f"{hopper.name} keeps what it takes from its chain folder (no delete): "
                                "hop's | and 2| always delete")
-        parts += self.settings(hopper)
+        parameters, settings = preprocessor.written(self.settings(hopper))
+        if parameters:
+            parts.insert(0, self.call("^" + preprocessor.DEFAULT, parameters))
+        parts += [f"{name}={quote(value)}" for name, value in settings.items()]
         return f"#{hopper.name} = ({' '.join(parts)})"
 
     def processor(self, hopper: Hopper) -> str:
@@ -245,12 +251,12 @@ class Printer:
     def call(name: str, arguments) -> str:
         return f"{name}({' '.join(quote(a) for a in arguments)})" if arguments else name
 
-    def settings(self, hopper: Hopper) -> list[str]:
+    def settings(self, hopper: Hopper) -> dict[str, str]:
         if self.compose is None or not hopper.service:
-            return []
+            return {}
         said, unsaid = own_settings(self.compose.environment(hopper.service))
         self.unsaid += [f"{hopper.name}'s {name}, which names a compose variable" for name in unsaid]
-        return [f"{name}={quote(value)}" for name, value in said.items()]
+        return said
 
     # -- the graph -------------------------------------------------------------------------------
 

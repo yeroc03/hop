@@ -7,15 +7,17 @@ first and resolved after, following bindings to what they're made from:
     @filebot_tmdb(-non-strict)   a repository, with every binding's arguments added
     $movies_in                   its root ($movies, a share) and the folders inside it
     +video_junk                  cleanup, with its globs
+    ^patient                     hopper's settings, the ones ^default(...) gives
 
 A folder's place comes from its lineage, never from comparing strings: two
 folders are inside one another when they share a root and one's parts start
 the other's.
 
-hopper's own processors, @move and @none, are declared before the file
-starts. A step that's never declared is one of hopper's own (+delete,
-+cleanup, +notify): its name is passed on as it is. A step declared from a
-source (+print = print:v1, +jellyfin = jellyfin:v1.0) is a postprocessor.
+hopper's own processors, @move and @none, and its one preprocessor, ^default,
+are declared before the file starts. A step that's never declared is one of
+hopper's own (+delete, +cleanup, +notify): its name is passed on as it is. A
+step declared from a source (+print = print:v1, +jellyfin = jellyfin:v1.0) is
+a postprocessor.
 
 A short name is written through its organization's stack variable: a
 processor's ${PROCESSORS}/filebot.git@v1, a postprocessor's
@@ -33,11 +35,13 @@ from typing import Callable
 
 from .. import blueprint
 from ..compose import project_name_problem
+from . import preprocessor
 from .mistakes import HopError, Mistake, error_at
 from .parse import Assembly, Call, Declaration, Program
 from .tokens import Token
 
 BUILT_IN_PROCESSORS = ("move", "none")
+BUILT_IN = {"processor": BUILT_IN_PROCESSORS, "preprocessor": (preprocessor.DEFAULT,)}
 SHORT_NAME = re.compile(r"(?P<name>[A-Za-z0-9._-]+)(:(?P<tag>[A-Za-z0-9._+-]+))?")
 
 
@@ -105,6 +109,7 @@ class Hopper:
     line: int
     column: int
     inline: bool = False
+    preprocessor: dict[str, str] | None = None      # the settings its ^ gives (None: it has no ^)
 
 
 @dataclass
@@ -115,6 +120,7 @@ class Names:
     folders: dict[str, Folder]
     processors: dict[str, Processor]
     hoppers: dict[str, Hopper]      # in the order they're declared
+    default_preprocessor: dict[str, str] | None = None      # default ^patient: its settings
     notes: list[Mistake] = field(default_factory=list)
 
 
@@ -127,11 +133,13 @@ class Resolver:
         self.program = program
         self.find_processor = find_processor
         self.declared: dict[str, dict[str, Declaration]] = {kind: {} for kind in
-                                                            ("hopper", "folder", "processor", "step", "variable")}
+                                                            ("hopper", "folder", "processor", "step",
+                                                             "preprocessor", "variable")}
         self.variables: dict[str, Variable] = {}
         self.folders: dict[str, Folder] = {}
         self.processors: dict[str, Processor] = {name: Processor(name, name) for name in BUILT_IN_PROCESSORS}
         self.steps: dict[str, list[str]] = {}
+        self.preprocessors: dict[str, dict[str, str]] = {preprocessor.DEFAULT: {}}
         self.resolving: set[tuple[str, str]] = set()     # bindings being followed now
         self.failed: set[tuple[str, str]] = set()        # said already: not said again
         self.errors: list[Mistake] = []
@@ -158,21 +166,25 @@ class Resolver:
             self.keep_going(self.processor, declaration.name)
         for name, declaration in self.declared["step"].items():
             self.keep_going(self.step, declaration.name)
+        for name, declaration in self.declared["preprocessor"].items():
+            self.keep_going(self.preprocessor, declaration.name)
         hoppers = {}
         for name, declaration in self.declared["hopper"].items():
             made = self.keep_going(self.hopper, declaration)
             if made is not None:
                 hoppers[name] = made
         self.keep_going(self.uses)
+        default = self.program.default_preprocessor
+        default_settings = self.keep_going(self.tuned, default) if default is not None else None
         if self.errors:
             raise HopError(self.errors)
         return Names(stack.text, self.program.env.text if self.program.env else None,
-                     self.variables, self.folders, self.processors, hoppers)
+                     self.variables, self.folders, self.processors, hoppers, default_settings)
 
     def collect(self, declaration: Declaration) -> None:
         token = declaration.name
         names = self.declared[token.kind]
-        if token.text in names or (token.kind == "processor" and token.text in BUILT_IN_PROCESSORS):
+        if token.text in names or token.text in BUILT_IN.get(token.kind, ()):
             first = names.get(token.text)
             where = f"line {first.name.line}" if first else "hopper's own"
             raise error_at(f"{token.raw} is declared twice (first: {where})", token)
@@ -351,6 +363,23 @@ class Resolver:
             return [text]
         return [self.in_organization(blueprint.POSTPROCESSORS, short["name"], short["tag"])]
 
+    # -- preprocessors --------------------------------------------------------------------------
+
+    def preprocessor(self, token: Token) -> dict[str, str]:
+        """A preprocessor as the settings it gives: none for ^default, the rest by their bindings."""
+        if token.text in self.preprocessors:
+            return self.preprocessors[token.text]
+        declaration = self.declared["preprocessor"].get(token.text)
+        if declaration is None:
+            raise error_at(f"{token.raw} is never declared: {token.raw} = ^default(...) says what it sets", token)
+        made = self.following("preprocessor", token, lambda: self.tuned(declaration.value))
+        self.preprocessors[token.text] = made
+        return made
+
+    def tuned(self, call: Call) -> dict[str, str]:
+        """^patient(--quiet 5m): what ^patient sets, with these parameters over it."""
+        return {**self.preprocessor(call.name), **preprocessor.read(call.arguments)}
+
     # -- hoppers --------------------------------------------------------------------------------
 
     def hopper(self, declaration: Declaration) -> Hopper:
@@ -367,6 +396,7 @@ class Resolver:
                         base.arguments + [argument.text for argument in used.arguments],
                         base.line, base.origin)
         steps = [self.step(step.name) + [argument.text for argument in step.arguments] for step in parts.steps]
+        tuned = self.tuned(parts.preprocessor) if parts.preprocessor is not None else None
         settings: dict[str, str] = {}
         for setting in parts.settings:
             if setting.name in blueprint.SETTINGS:
@@ -376,5 +406,8 @@ class Resolver:
                 raise error_at(f"{setting.name} is a secret: it lives only in the env file", setting.token)
             if setting.name in settings:
                 raise error_at(f"{setting.name} is set twice", setting.token)
+            if tuned is not None and setting.name in tuned:
+                raise error_at(f"{setting.name} is set twice: {parts.preprocessor.name.raw} gives it too",
+                               setting.token)
             settings[setting.name] = setting.value
-        return Hopper(name.text, processor, steps, settings, name.line, name.column, declaration.inline)
+        return Hopper(name.text, processor, steps, settings, name.line, name.column, declaration.inline, tuned)

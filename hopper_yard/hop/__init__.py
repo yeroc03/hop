@@ -23,6 +23,7 @@ written but Check and Deploy refuse it. Warnings and notes never stop anything.
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 from typing import Callable
@@ -55,14 +56,17 @@ class Compiled:
         return [mistake for mistake in self.mistakes if mistake.level == "problem"]
 
 
+FIRST_LINE = re.compile(r"(stack|name)(?!\S)(?!\s*:)")      # name media, never name: media
+
+
 def looks_like_hop(text: str) -> bool:
     """Whether text is a .hop file rather than a compose file: its first line
-    that isn't blank or a comment is `stack NAME`, which no compose file starts
-    with."""
+    that isn't blank or a comment is `stack NAME` or `name NAME`, which no compose
+    file starts with (its own is `name: NAME`)."""
     for line in text.splitlines():
         line = line.strip()
         if line and not line.startswith("//"):
-            return line.split()[0] == "stack"
+            return FIRST_LINE.match(line) is not None
     return False
 
 

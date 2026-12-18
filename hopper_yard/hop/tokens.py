@@ -7,10 +7,12 @@ A loop over characters, not shlex: shlex loses which words were quoted (and
 What each token is comes from its first character:
 
     #name  $name  @name  +name     a hopper, folder, processor or step ("hopper" ...)
+    ^name                          a preprocessor
     <NAME>                         a stack variable ("variable")
     (  )                           "open", "close"; an open straight after a
                                    name (no space) is attached: a binding
     =  >  2>  |  2|  ,             "equals", "fill", "aside", "pipe", "aside_pipe", "comma"
+    1>                             "fill" too: > with its number written, as in the shell
     ⋯                              "more": a reading's mark, never compiled
     anything else                  a "word": an argument, a glob, a keyword
 
@@ -33,11 +35,12 @@ from dataclasses import dataclass
 
 from .mistakes import HopError, Mistake
 
-SIGILS = {"#": "hopper", "$": "folder", "@": "processor", "+": "step"}
+SIGILS = {"#": "hopper", "$": "folder", "@": "processor", "+": "step", "^": "preprocessor"}
 NAMED = tuple(SIGILS.values())
 NAME_CHARACTERS = re.compile(r"[A-Za-z0-9_.-]")
 VARIABLE_NAME = re.compile(r"[A-Z_][A-Z0-9_]*")
 OPERATORS = {">": "fill", "|": "pipe", ",": "comma", "=": "equals"}
+NUMBERED = {"1>": "fill", "2>": "aside", "2|": "aside_pipe"}        # read whole, when they start a word
 CONTINUES = ("pipe", "aside_pipe")       # a line ending in one of these goes on to the next
 MORE = "⋯"
 
@@ -141,10 +144,9 @@ class Reader:
             self.depth -= 1
             self.opened.pop()
             self.add("close", ")", line, column, ")")
-        elif self.depth == 0 and char == "2" and self.peek(1) in (">", "|"):
-            self.take()
-            operator = self.take()
-            self.add("aside" if operator == ">" else "aside_pipe", "2" + operator, line, column, "2" + operator)
+        elif self.depth == 0 and char + self.peek(1) in NUMBERED:
+            operator = self.take() + self.take()
+            self.add(NUMBERED[operator], operator, line, column, operator)
         elif self.depth == 0 and char in OPERATORS:
             self.take()
             self.add(OPERATORS[char], char, line, column, char)

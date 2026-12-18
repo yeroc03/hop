@@ -3,7 +3,8 @@
 Each statement is one logical line, and its first tokens say which grammar it
 follows:
 
-    stack NAME / env FILE / default > $f 2> $g     a keyword
+    stack NAME / env FILE / default ^p > $f 2> $g  a keyword (stack is also
+                                                   written name, env environment)
     X = ...                                        a declaration; the sigil left
                                                    of = says what the right is
     <NAME>                                         a required stack variable
@@ -26,16 +27,17 @@ from dataclasses import dataclass, field
 from .mistakes import HopError, error_at
 from .tokens import NAMED, SIGILS, Token
 
-KEYWORDS = ("stack", "env", "default")
+# Each keyword, and the Statement method that reads it: two have a second spelling.
+KEYWORDS = {"stack": "stack", "name": "stack", "env": "env", "environment": "env", "default": "default"}
 SETTING = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
 WHAT = {"hopper": "a hopper", "folder": "a folder", "processor": "a processor", "step": "a step",
-        "variable": "a stack variable"}
+        "preprocessor": "a preprocessor", "variable": "a stack variable"}
 
 
 @dataclass
 class Call:
     """A name with any arguments fixed: @filebot(TheMovieDB "{ny} {vf}"), +cleanup(*.nfo),
-    $movies(_download), or just @move."""
+    $movies(_download), ^default(--quiet 10m), or just @move."""
     name: Token
     arguments: list[Token] = field(default_factory=list)
     bound: bool = False         # written with parentheses
@@ -51,8 +53,9 @@ class Setting:
 
 @dataclass
 class Assembly:
-    """A hopper's parts: (@processor(...) NAME=value +step +step)."""
+    """A hopper's parts: (^preprocessor @processor(...) NAME=value +step +step)."""
     open: Token
+    preprocessor: Call | None = None
     processors: list[Call] = field(default_factory=list)       # one, if it's right
     steps: list[Call] = field(default_factory=list)
     settings: list[Setting] = field(default_factory=list)
@@ -89,6 +92,7 @@ class Program:
     env: Token | None = None
     declarations: list[Declaration] = field(default_factory=list)
     defaults: dict[str, Token] = field(default_factory=dict)    # "fill", "aside" -> folder
+    default_preprocessor: Call | None = None
     links: list[Link] = field(default_factory=list)     # in the file's order (move's rules keep it)
 
 
@@ -162,9 +166,10 @@ class Statement:
     def read(self) -> None:
         first = self.tokens[0]
         if first.kind == "word" and not first.quoted and first.text in KEYWORDS:
-            if first.text != "stack" and self.program.stack is None:
+            keyword = KEYWORDS[first.text]
+            if keyword != "stack" and self.program.stack is None:
                 raise error_at("a .hop file starts with its stack's name: stack NAME", first)
-            getattr(self, first.text)()
+            getattr(self, keyword)()
         elif self.program.stack is None:
             raise error_at("a .hop file starts with its stack's name: stack NAME", first)
         elif len(self.tokens) > 1 and self.tokens[1].kind == "equals":
@@ -181,23 +186,30 @@ class Statement:
         if self.program.stack is not None:
             raise error_at(f"a .hop file is one stack: it's already called {self.program.stack.text}", first)
         if self.number != 0:
-            raise error_at("stack NAME is the first line (comments aside)", first)
-        self.program.stack = self.expect(("word",), "stack is followed by the stack's name")
+            raise error_at(f"{first.text} NAME is the first line (comments aside)", first)
+        self.program.stack = self.expect(("word",), f"{first.text} is followed by the stack's name")
         self.nothing_more("the stack's name")
 
     def env(self) -> None:
         first = self.take()
         if self.program.env is not None:
             raise error_at(f"the env file is already {self.program.env.text}", first)
-        self.program.env = self.expect(("word",), "env is followed by the env file's name (stack.env)")
+        self.program.env = self.expect(("word",), f"{first.text} is followed by the env file's name (stack.env)")
         self.nothing_more("the env file's name")
 
     def default(self) -> None:
         first = self.take()
         if self.done():
-            raise error_at("default is followed by > $folder, 2> $folder, or both", first)
+            raise error_at("default is followed by ^preprocessor, > $folder, 2> $folder, or several", first)
         while not self.done():
-            operator = self.expect(("fill", "aside"), "default sets > $folder and 2> $folder: nothing else")
+            if self.peek().kind == "preprocessor":
+                already = self.program.default_preprocessor
+                if already is not None:
+                    raise error_at(f"the stack's default preprocessor is already {already.name.raw}", self.peek())
+                self.program.default_preprocessor = self.call()
+                continue
+            operator = self.expect(("fill", "aside"),
+                                   "default sets ^preprocessor, > $folder and 2> $folder: nothing else")
             folder = self.expect(("folder",), f"{operator.raw} is followed by a $folder")
             kind = operator.kind
             if kind in self.program.defaults:
@@ -211,8 +223,8 @@ class Statement:
         name = self.take()
         self.take()                         # =
         if name.kind not in NAMED + ("variable",):
-            raise error_at(f"only a #hopper, $folder, @processor, +step or <VARIABLE> is declared, not {name.raw}",
-                           name)
+            raise error_at(f"only a #hopper, $folder, ^preprocessor, @processor, +step or <VARIABLE> is "
+                           f"declared, not {name.raw}", name)
         if self.done():
             raise error_at(f"{name.raw} = what? nothing follows the =", name)
         if name.kind == "hopper":
@@ -226,8 +238,11 @@ class Statement:
         self.program.declarations.append(Declaration(name, value))
 
     def value_of(self, name: Token) -> Call | Token:
-        """The right side of a processor's, step's or folder's declaration."""
+        """The right side of a processor's, step's, folder's or preprocessor's declaration."""
         token = self.peek()
+        if name.kind == "preprocessor" and token.kind == "word":
+            raise error_at(f"hopper has one preprocessor, ^default, so it's set, not given a source: "
+                           f"{name.raw} = ^default(--quiet 10m)", token)
         if token.kind == "word":            # a source: a processor's, or a postprocessor's
             return self.take()
         if token.kind == "variable":
@@ -275,7 +290,14 @@ class Statement:
             if token.kind == "close":
                 self.take()
                 break
-            if token.kind == "processor":
+            if token.kind == "preprocessor":
+                if made.preprocessor is not None:
+                    raise error_at(f"a hopper has one preprocessor: it's already {made.preprocessor.name.raw}", token)
+                if made.processors or made.steps or made.settings:
+                    raise error_at(f"a preprocessor goes first, before the processor: ({token.raw} @processor +step)",
+                                   token)
+                made.preprocessor = self.call()
+            elif token.kind == "processor":
                 made.processors.append(self.call())
             elif token.kind == "step":
                 made.steps.append(self.call())
@@ -286,8 +308,8 @@ class Statement:
                 name, _, value = token.text.partition("=")
                 made.settings.append(Setting(name, value, token))
             else:
-                raise error_at(f"a hopper's parts are its processor (@name), its steps (+name) and its "
-                               f"settings (NAME=value): {token.raw} is none of these", token)
+                raise error_at(f"a hopper's parts are its preprocessor (^name), its processor (@name), its "
+                               f"steps (+name) and its settings (NAME=value): {token.raw} is none of these", token)
         if not made.processors:
             raise error_at("every hopper names its process: an empty hopper is (@processor ...)", open)
         if len(made.processors) > 1:

@@ -17,7 +17,7 @@ from pathlib import PurePosixPath
 from typing import Mapping
 
 from hopper import contract
-from hopper.config import NAME_RE, SECRETS
+from hopper.config import NAME_RE, SECRETS, ConfigError, configure
 from hopper.contract import ContractError
 
 # The settings hopper-yard reads and writes: the seven that give a hopper its
@@ -84,6 +84,18 @@ def is_secret(name: str) -> bool:
     """A HOPPER_ name hopper reads as a secret, never a setting (hopper's config.SECRETS):
     it belongs in the stack's env file, where every other HOPPER_ name is refused."""
     return name in SECRETS
+
+
+def setting_problem(name: str, value: str) -> str | None:
+    """What hopper says is wrong with a value for one of the settings that tune it
+    (HOPPER_STAGING=teleport), or None. A blank one is wrong too: hopper reads it as unset."""
+    if not value.strip():
+        return f"{name} has no value"
+    try:
+        configure(contract.Hopper(name="any", input="/any"), {name: value})
+    except ConfigError as error:
+        return str(error)
+    return None
 
 
 # hopper's own steps: built in (delete, cleanup) and in its library (notify ...).
