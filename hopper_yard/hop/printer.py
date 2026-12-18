@@ -23,7 +23,7 @@ processors (@move, @none) and steps (+delete, +cleanup ...) are never
 declared. When a ComposeFile is given, each hopper's own settings are printed
 in its parentheses: the preprocessor's as ^default(--max-files 25), first, the
 rest as they are (CLEANUP_PATTERNS=...), last. Where hop has two spellings,
-stack, env and > are the ones printed.
+stack, env, > and | are the ones printed.
 """
 from __future__ import annotations
 

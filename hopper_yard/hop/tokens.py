@@ -12,7 +12,7 @@ What each token is comes from its first character:
     (  )                           "open", "close"; an open straight after a
                                    name (no space) is attached: a binding
     =  >  2>  |  2|  ,             "equals", "fill", "aside", "pipe", "aside_pipe", "comma"
-    1>                             "fill" too: > with its number written, as in the shell
+    1>  1|                         "fill" and "pipe" too: > and | with their number written
     ⋯                              "more": a reading's mark, never compiled
     anything else                  a "word": an argument, a glob, a keyword
 
@@ -21,7 +21,7 @@ FileBot's --file-filter "minutes >= 3" or a glob with a comma in it are
 arguments, never operators.
 
 Statements end at a new line, or a ; (outside parentheses), and each end is
-an "end" token. A line ending in | or 2| goes on to the next, and so does
+an "end" token. A line ending in |, 1| or 2| goes on to the next, and so does
 anything inside parentheses. A comment is a whole line starting with //
 (outside parentheses): nothing after code is ever a comment.
 
@@ -40,7 +40,7 @@ NAMED = tuple(SIGILS.values())
 NAME_CHARACTERS = re.compile(r"[A-Za-z0-9_.-]")
 VARIABLE_NAME = re.compile(r"[A-Z_][A-Z0-9_]*")
 OPERATORS = {">": "fill", "|": "pipe", ",": "comma", "=": "equals"}
-NUMBERED = {"1>": "fill", "2>": "aside", "2|": "aside_pipe"}        # read whole, when they start a word
+NUMBERED = {"1>": "fill", "1|": "pipe", "2>": "aside", "2|": "aside_pipe"}      # read whole, starting a word
 CONTINUES = ("pipe", "aside_pipe")       # a line ending in one of these goes on to the next
 MORE = "⋯"
 

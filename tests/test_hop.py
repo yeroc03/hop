@@ -190,6 +190,9 @@ class TokenTests(unittest.TestCase):
 
     def test_1_and_its_arrow_are_one_operator_as_in_the_shell(self):
         self.assertEqual(self.kinds("#a 1> $x"), [("hopper", "a"), ("fill", "1>"), ("folder", "x")])
+        self.assertEqual(self.kinds("#a 1| #b"), [("hopper", "a"), ("pipe", "1|"), ("hopper", "b")])
+        self.assertEqual(self.kinds("#a 1 | #b")[1:3], [("word", "1"), ("pipe", "|")])
+        self.assertEqual(self.kinds("#a 1|\n#b")[1:], [("pipe", "1|"), ("hopper", "b")])     # goes on, as | does
         for text, word in (("#a 1 > $x", "1"), ("#a *.mp1> $x", "*.mp1"), ("#a 11> $x", "11"), ('#a "1"> $x', "1")):
             with self.subTest(text):                    # a glob, then >
                 self.assertEqual(self.kinds(text)[1:3], [("word", word), ("fill", ">")])
@@ -397,14 +400,14 @@ class PreprocessorTests(unittest.TestCase):
 
 
 class SpellingTests(unittest.TestCase):
-    """name is stack, environment is env, 1> is >."""
+    """name is stack, environment is env, 1> is >, 1| is |."""
 
     def test_either_spelling_compiles_to_the_same_file(self):
         for hop in examples():
             one = hop.read_text()
             other = re.sub(r"(?m)^stack ", "name ", one)
             other = re.sub(r"(?m)^env ", "environment ", other)
-            other = re.sub(r"(?m)^(?!//|[@<])(.*)$", lambda line: re.sub(r"(?<=\s)> ", "1> ", line[0]), other)
+            other = re.sub(r"(?m)^(?!//|[@<])(.*)$", lambda line: re.sub(r"(?<=\s)([>|]) ", r"1\1 ", line[0]), other)
             with self.subTest(hop.name):
                 self.assertIn(" 1> " if " > " in one else "name ", other)
                 self.assertEqual(compiled(other, file=hop.name).text, compiled(one, file=hop.name).text)
