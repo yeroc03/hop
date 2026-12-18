@@ -7,13 +7,13 @@ first and resolved after, following bindings to what they're made from:
     @filebot_tmdb(-non-strict)   a repository, with every binding's arguments added
     $movies_in                   its root ($movies, a share) and the folders inside it
     +video_junk                  cleanup, with its globs
-    ^patient                     hopper's settings, the ones ^default(...) gives
+    ^patient                     hopper's settings, the ones ^base(...) gives
 
 A folder's place comes from its lineage, never from comparing strings: two
 folders are inside one another when they share a root and one's parts start
 the other's.
 
-hopper's own processors, @move and @none, and its one preprocessor, ^default,
+hopper's own processors, @move and @none, and its one preprocessor, ^base,
 are declared before the file starts. A step that's never declared is one of
 hopper's own (+delete, +cleanup, +notify): its name is passed on as it is. A
 step declared from a source (+print = print:v1, +jellyfin = jellyfin:v1.0) is
@@ -41,7 +41,7 @@ from .parse import Assembly, Call, Declaration, Program
 from .tokens import Token
 
 BUILT_IN_PROCESSORS = ("move", "none")
-BUILT_IN = {"processor": BUILT_IN_PROCESSORS, "preprocessor": (preprocessor.DEFAULT,)}
+BUILT_IN = {"processor": BUILT_IN_PROCESSORS, "preprocessor": (preprocessor.BASE,)}
 SHORT_NAME = re.compile(r"(?P<name>[A-Za-z0-9._-]+)(:(?P<tag>[A-Za-z0-9._+-]+))?")
 
 
@@ -139,7 +139,7 @@ class Resolver:
         self.folders: dict[str, Folder] = {}
         self.processors: dict[str, Processor] = {name: Processor(name, name) for name in BUILT_IN_PROCESSORS}
         self.steps: dict[str, list[str]] = {}
-        self.preprocessors: dict[str, dict[str, str]] = {preprocessor.DEFAULT: {}}
+        self.preprocessors: dict[str, dict[str, str]] = {preprocessor.BASE: {}}
         self.resolving: set[tuple[str, str]] = set()     # bindings being followed now
         self.failed: set[tuple[str, str]] = set()        # said already: not said again
         self.errors: list[Mistake] = []
@@ -366,12 +366,12 @@ class Resolver:
     # -- preprocessors --------------------------------------------------------------------------
 
     def preprocessor(self, token: Token) -> dict[str, str]:
-        """A preprocessor as the settings it gives: none for ^default, the rest by their bindings."""
+        """A preprocessor as the settings it gives: none for ^base, the rest by their bindings."""
         if token.text in self.preprocessors:
             return self.preprocessors[token.text]
         declaration = self.declared["preprocessor"].get(token.text)
         if declaration is None:
-            raise error_at(f"{token.raw} is never declared: {token.raw} = ^default(...) says what it sets", token)
+            raise error_at(f"{token.raw} is never declared: {token.raw} = ^base(...) says what it sets", token)
         made = self.following("preprocessor", token, lambda: self.tuned(declaration.value))
         self.preprocessors[token.text] = made
         return made

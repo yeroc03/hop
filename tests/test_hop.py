@@ -198,8 +198,8 @@ class TokenTests(unittest.TestCase):
                 self.assertEqual(self.kinds(text)[1:3], [("word", word), ("fill", ">")])
 
     def test_a_preprocessors_name(self):
-        self.assertEqual(self.kinds("^patient = ^default(--quiet 10m)"), [
-            ("preprocessor", "patient"), ("equals", "="), ("preprocessor", "default"), ("open", "("),
+        self.assertEqual(self.kinds("^patient = ^base(--quiet 10m)"), [
+            ("preprocessor", "patient"), ("equals", "="), ("preprocessor", "base"), ("open", "("),
             ("word", "--quiet"), ("word", "10m"), ("close", ")")])
 
     def test_comments_are_whole_lines_and_pipes_continue(self):
@@ -275,35 +275,43 @@ class ErrorTests(unittest.TestCase):
     def test_preprocessors(self):
         self.assertError(HEAD + "#a = (^nope @move)\n$in > #a\n", "5:7: ^nope is never declared")
         self.assertError(HEAD + "default ^nope\n", "5:9: ^nope is never declared")
-        self.assertError(HEAD + "^default = ^default(--quiet 5m)\n", "5:1: ^default is declared twice (first: hopper's own)")
-        self.assertError(HEAD + "^fast = fastintake:v1\n", "5:9: hopper has one preprocessor, ^default")
+        self.assertError(HEAD + "^base = ^base(--quiet 5m)\n", "5:1: ^base is declared twice (first: hopper's own)")
+        self.assertError(HEAD + "^fast = fastintake:v1\n", "5:9: hopper has one preprocessor, ^base")
         self.assertError(HEAD + "^p = @move(x)\n", "5:6: ^p is a preprocessor, but @move is a processor")
         self.assertError(HEAD + "^a = ^b(--quiet 5m)\n^b = ^a(--quiet 6m)\n", "bound from itself")
         self.assertError(HEAD + "#a = (^ @move)\n", "5:7: a sigil is always followed by a name (^name)")
-        self.assertError(HEAD + "#a = (@move ^default)\n$in > #a\n", "5:13: a preprocessor goes first")
-        self.assertError(HEAD + "#a = (^default ^default @move)\n$in > #a\n", "5:16: a hopper has one preprocessor")
-        self.assertError(HEAD + "#a = (^default)\n$in > #a\n", "5:6: every hopper names its process")
-        self.assertError(HEAD + "default ^default ^default\n", "5:18: the stack's default preprocessor is already")
+        self.assertError(HEAD + "#a = (@move ^base)\n$in > #a\n", "5:13: a preprocessor goes first")
+        self.assertError(HEAD + "#a = (^base ^base @move)\n$in > #a\n", "5:13: a hopper has one preprocessor")
+        self.assertError(HEAD + "#a = (^base)\n$in > #a\n", "5:6: every hopper names its process")
+        self.assertError(HEAD + "default ^base ^base\n", "5:15: the stack's default preprocessor is already")
+        self.assertError(HEAD + "#a = (^default @move)\n$in > #a\n", "5:7: ^default is never declared: ^default = ^base(")
+
+    def test_default_sets_the_preprocessor_and_the_folders_only(self):
+        """Each hopper names its own processor and steps (decided by the owner)."""
+        for line in ("default @move", "default +notify", "default > $out @move"):
+            with self.subTest(line):
+                self.assertError(HEAD + f"#a = (@move)\n$in > #a\n{line}\n",
+                                 "default sets ^preprocessor, > $folder and 2> $folder: nothing else")
 
     def test_a_preprocessors_parameters(self):
         for given, expected in (
-                ("--quite 5m", "5:15: --quite isn't one of ^default's parameters: they're --quiet, --stalled"),
-                ("10m", "5:15: 10m isn't one of ^default's parameters"),
-                ("--quiet", "5:15: --quiet is followed by its value"),
-                ("--quiet --scan 5s", "5:15: --quiet is followed by its value"),
-                ("--quiet 5m --quiet 6m", "5:26: --quiet is given twice"),
-                ("--quiet 120", "5:23: --quiet is a time, a whole number and its unit (90s, 10m, 2h), not 120"),
-                ("--quiet soon", "5:23: --quiet is a time"),
-                ("--quiet 0s", "5:23: --quiet must be at least 1"),
-                ("--stalled 90s", "5:25: --stalled is in whole minutes, not 90s"),
-                ("--max-files many", "5:27: --max-files must be a whole number, not 'many'"),
-                ("--staging teleport", "5:25: --staging must be one of reflink, reflink-or-copy, copy"),
-                ("--first-scan later", "5:28: --first-scan must be"),
-                ('--temp-patterns ""', "5:31: --temp-patterns has no value")):
+                ("--quite 5m", "5:12: --quite isn't one of ^base's parameters: they're --quiet, --stalled"),
+                ("10m", "5:12: 10m isn't one of ^base's parameters"),
+                ("--quiet", "5:12: --quiet is followed by its value"),
+                ("--quiet --scan 5s", "5:12: --quiet is followed by its value"),
+                ("--quiet 5m --quiet 6m", "5:23: --quiet is given twice"),
+                ("--quiet 120", "5:20: --quiet is a time, a whole number and its unit (90s, 10m, 2h), not 120"),
+                ("--quiet soon", "5:20: --quiet is a time"),
+                ("--quiet 0s", "5:20: --quiet must be at least 1"),
+                ("--stalled 90s", "5:22: --stalled is in whole minutes, not 90s"),
+                ("--max-files many", "5:24: --max-files must be a whole number, not 'many'"),
+                ("--staging teleport", "5:22: --staging must be one of reflink, reflink-or-copy, copy"),
+                ("--first-scan later", "5:25: --first-scan must be"),
+                ('--temp-patterns ""', "5:28: --temp-patterns has no value")):
             with self.subTest(given):
-                self.assertError(HEAD + f"^p = ^default({given})\n#a = (^p @move)\n$in > #a\n", expected)
-        self.assertError(HEAD + "#a = (^default(--max-files 5) @move HOPPER_MAX_FILES=6)\n$in > #a\n",
-                         "5:37: HOPPER_MAX_FILES is set twice: ^default gives it too")
+                self.assertError(HEAD + f"^p = ^base({given})\n#a = (^p @move)\n$in > #a\n", expected)
+        self.assertError(HEAD + "#a = (^base(--max-files 5) @move HOPPER_MAX_FILES=6)\n$in > #a\n",
+                         "5:34: HOPPER_MAX_FILES is set twice: ^base gives it too")
 
     def test_graph_lines(self):
         self.assertError(HEAD + "hello world\n", "5:1: a line is a keyword")
@@ -344,7 +352,7 @@ class PreprocessorTests(unittest.TestCase):
         return {key: value for key, value in environment.items() if key not in blueprint.SETTINGS}
 
     def test_each_parameter_is_one_of_hoppers_settings(self):
-        hop = ("^p = ^default(--quiet 10m --stalled 2h --scan=10s --max-files 25 --staging copy --first-scan all "
+        hop = ("^p = ^base(--quiet 10m --stalled 2h --scan=10s --max-files 25 --staging copy --first-scan all "
                '--temp-patterns "*.part *.tmp")\n#a = (^p @move)\n$in > #a\n')
         given = self.settings(hop)
         self.assertEqual(given, {
@@ -355,18 +363,18 @@ class PreprocessorTests(unittest.TestCase):
         self.assertEqual((runs.quiet_seconds, runs.stalled_minutes, runs.temp_patterns), (600, 120, ("*.part", "*.tmp")))
 
     def test_unwritten_it_writes_nothing(self):
-        for hop in ("#a = (@move)\n$in > #a\n", "#a = (^default @move)\n$in > #a\n"):
+        for hop in ("#a = (@move)\n$in > #a\n", "#a = (^base @move)\n$in > #a\n"):
             with self.subTest(hop):
                 self.assertEqual(self.settings(hop), {})
 
     def test_a_binding_goes_over_what_it_binds(self):
-        hop = "^p = ^default(--quiet 10m --stalled 2h)\n^q = ^p(--quiet 5m)\n#a = (^q(--max-files 3) @move)\n$in > #a\n"
+        hop = "^p = ^base(--quiet 10m --stalled 2h)\n^q = ^p(--quiet 5m)\n#a = (^q(--max-files 3) @move)\n$in > #a\n"
         self.assertEqual(self.settings(hop), {"HOPPER_QUIET_SECONDS": "300", "HOPPER_STALLED_MINUTES": "120",
                                               "HOPPER_MAX_FILES": "3"})
 
     def test_the_stacks_default_is_for_hoppers_that_name_none(self):
-        hop = ("default ^p > $out\n^p = ^default(--quiet 10m)\n#a = (@move HOPPER_MAX_FILES=3)\n"
-               "#b = (^default @move)\n#c = (^default(--scan 5s) @move)\n#d = (@move HOPPER_QUIET_SECONDS=30)\n"
+        hop = ("default ^p > $out\n^p = ^base(--quiet 10m)\n#a = (@move HOPPER_MAX_FILES=3)\n"
+               "#b = (^base @move)\n#c = (^base(--scan 5s) @move)\n#d = (@move HOPPER_QUIET_SECONDS=30)\n"
                "$in > #a\n" + "".join(f"$in_{x} = $root({x})\n$in_{x} > #{x}\n" for x in "bcd"))
         self.assertEqual(self.settings(hop, "a"), {"HOPPER_QUIET_SECONDS": "600", "HOPPER_MAX_FILES": "3"})
         self.assertEqual(self.settings(hop, "b"), {})                               # opts out
@@ -376,11 +384,11 @@ class PreprocessorTests(unittest.TestCase):
 
     def test_printed_and_read_back_every_setting_is_as_it_was(self):
         for setting, value, printed in (
-                ("HOPPER_QUIET_SECONDS", "600", "(^default(--quiet 10m) @move)"),
-                ("HOPPER_QUIET_SECONDS", "90", "(^default(--quiet 90s) @move)"),
-                ("HOPPER_STALLED_MINUTES", "120", "(^default(--stalled 2h) @move)"),
-                ("HOPPER_MAX_FILES", "25", "(^default(--max-files 25) @move)"),
-                ("HOPPER_TEMP_PATTERNS", "*.part *.tmp", '(^default(--temp-patterns "*.part *.tmp") @move)'),
+                ("HOPPER_QUIET_SECONDS", "600", "(^base(--quiet 10m) @move)"),
+                ("HOPPER_QUIET_SECONDS", "90", "(^base(--quiet 90s) @move)"),
+                ("HOPPER_STALLED_MINUTES", "120", "(^base(--stalled 2h) @move)"),
+                ("HOPPER_MAX_FILES", "25", "(^base(--max-files 25) @move)"),
+                ("HOPPER_TEMP_PATTERNS", "*.part *.tmp", '(^base(--temp-patterns "*.part *.tmp") @move)'),
                 ("HOPPER_QUIET_SECONDS", "0600", "(@move HOPPER_QUIET_SECONDS=0600)"),      # 10m would be 600
                 ("HOPPER_QUIET_SECONDS", "soon", "(@move HOPPER_QUIET_SECONDS=soon)"),      # hopper's to refuse
                 ("HOPPER_MAX_ATTEMPTS", "3", "(@move HOPPER_MAX_ATTEMPTS=3)")):             # not the preprocessor's
@@ -392,10 +400,10 @@ class PreprocessorTests(unittest.TestCase):
                 self.assertEqual(compiled(hop).text.splitlines()[1:], text.splitlines()[1:])
 
     def test_taken_out_of_the_hop_its_settings_leave_the_file(self):
-        hop = HEAD + "#a = (^default(--quiet 10m) @move)\n$in > #a\n"
+        hop = HEAD + "#a = (^base(--quiet 10m) @move)\n$in > #a\n"
         text = compiled(hop).text
         self.assertIn("HOPPER_QUIET_SECONDS", text)
-        again = compile_hop(hop.replace("^default(--quiet 10m) ", ""), "s.hop", onto=text).text
+        again = compile_hop(hop.replace("^base(--quiet 10m) ", ""), "s.hop", onto=text).text
         self.assertNotIn("HOPPER_QUIET_SECONDS", again)
 
 

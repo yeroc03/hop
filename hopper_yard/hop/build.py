@@ -12,7 +12,7 @@ file whose lines are shuffled builds the same stack:
        takers fan out; 2| is connect_aside
     4  move's rules, from the glob lines and | branches, replacing the
        placeholders fan_out wrote (branch_rules)
-    5  the settings a hopper's preprocessor gives (^default(--quiet 10m)) and
+    5  the settings a hopper's preprocessor gives (^base(--quiet 10m)) and
        its own (FILEBOT_IDS=...), which Hopper has no field for: kept apart
        here, set on the service once its text is written
 
