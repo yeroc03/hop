@@ -16,7 +16,7 @@ same:
     @filebot             a processor from a repository or a folder: its name
     +calibre_add         a postprocessor: its name, - as _
 
-Chain folders (.hopperyard/STACK/...) aren't named: they're the lines between
+Chain folders (.hopperstack/STACK/...) aren't named: they're the lines between
 hoppers, `#a | #b` (series), `#split *.pdf | #pdfs` (a branch of a fan-out)
 and `#tv 2| #anime` (what one sets aside, another's input). hopper's own
 processors (@move, @none) and steps (+delete, +cleanup ...) are never
@@ -29,13 +29,15 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from functools import cached_property
 from pathlib import PurePosixPath
 
-from hopper import contract
+from hopper.spec import contract, folders
+from hopper.spec.graph import UNPROCESSED, Edge, Graph
 
 from .. import blueprint
 from ..compose import ComposeFile
-from ..model import ASIDE, YARD_FOLDER, Hopper, Stack
+from ..model import Hopper, Stack
 from . import preprocessor
 
 VARIABLE = re.compile(r"^\$\{(?P<name>[A-Za-z_][A-Za-z0-9_]*)(?:(?P<how>:-|:\?)(?P<default>[^}]*))?\}")
@@ -143,6 +145,10 @@ class Printer:
             out += [f"//   {line}" for line in self.unsaid]
         return "\n".join(out) + "\n"
 
+    @cached_property
+    def graph(self) -> Graph:
+        return self.stack.graph()
+
     # -- folders ---------------------------------------------------------------------------------
 
     def root_of(self, path: str) -> Root | None:
@@ -198,9 +204,8 @@ class Printer:
         steps = self.read_steps(hopper)
         for step in steps:
             parts.append(self.step(step))
-        fed = self.chain(hopper.input_folder)
-        if fed and fed[0] in ("pass", "aside") and not any(step.source.kind == contract.HOPPER and step.source.name == blueprint.DELETE_STEP
-                                                        for step in steps):
+        if self.feeding(hopper) and not any(step.source.kind == contract.STANDARD
+                                            and step.source.name == blueprint.DELETE_STEP for step in steps):
             self.unsaid.append(f"{hopper.name} keeps what it takes from its chain folder (no delete): "
                                "hop's | and 2| always delete")
         parameters, settings = preprocessor.written(self.settings(hopper))
@@ -214,7 +219,7 @@ class Printer:
         if command is None:
             self.unsaid.append(f"{hopper.name}'s HOPPER_PROCESS, which hopper can't read")
             return "@move"
-        if command.source.kind == contract.HOPPER:
+        if command.source.kind == contract.STANDARD:
             if command.written == contract.NONE:
                 return "@none"
             rules = self.move_rules(hopper) or []
@@ -240,7 +245,7 @@ class Printer:
             return ()
 
     def step(self, step: contract.Command) -> str:
-        if step.source.kind == contract.HOPPER:
+        if step.source.kind == contract.STANDARD:
             return self.call(f"+{step.name}", step.arguments)
         source = str(step.source)
         if source not in self.steps:
@@ -260,53 +265,53 @@ class Printer:
 
     # -- the graph -------------------------------------------------------------------------------
 
-    def chain(self, path: PurePosixPath | None) -> tuple[str, ...] | None:
-        """A chain folder's place in the yard: ("pass", feeder[, branch]), ("into", taker) or
-        ("aside", taker); None for a named folder."""
-        if path is None or YARD_FOLDER not in path.parts:
-            return None
-        parts = path.parts[path.parts.index(YARD_FOLDER) + 2:]
-        return tuple(parts) or None
+    def is_chain(self, path: PurePosixPath | None) -> bool:
+        """Whether a folder is one between hoppers, or the stack's own, which holds them."""
+        return path is not None and folders.chain(str(path)) is not None
+
+    def feeding(self, hopper: Hopper) -> list[Edge]:
+        """What feeds a hopper through its chain folder: the lines into it."""
+        return self.graph.feeding(hopper.label) if self.is_chain(hopper.input_folder) else []
 
     def branch_taker(self, hopper: Hopper) -> bool:
         """Whether a hopper takes a branch of a move's fan-out: its line is printed after
         its feeder's, in the order of the feeder's rules."""
-        source = self.chain(hopper.input_folder)
-        return bool(source and source[0] == "pass" and len(source) == 3
-                    and self.branch_globs(source[1], source[2]) is not None)
+        lines = self.feeding(hopper)
+        return bool(lines and lines[0].within and self.branch_globs(lines[0].feeder, hopper.name) is not None)
 
     def lines(self, hopper: Hopper) -> list[str]:
         name = f"#{hopper.name}"
-        source = self.chain(hopper.input_folder)
+        fed_by = self.feeding(hopper)
         if hopper.input is None:
             head = name
-        elif source is None:
+        elif not self.is_chain(hopper.input_folder):
             given = self.folder(hopper.input)
             head = f"{given} > {name}" if given else name
             if given is None:
                 self.unsaid.append(f"{hopper.name}'s input, {hopper.input}, in no share")
-        elif source[0] == "pass" and len(source) == 2:
-            head = f"#{source[1]} | {name}"
-        elif source[0] == "pass" and len(source) == 3:
-            globs = self.branch_globs(source[1], source[2]) or []
-            head = " ".join([f"#{source[1]}", *(quote(g) for g in globs), "|", name])
-        elif source[0] == ASIDE:
-            feeder = next((h for h in self.stack.hoppers if h.unprocessed_folder == hopper.input_folder), None)
-            head = f"#{feeder.name if feeder else '?'} 2| {name}"
-        else:
-            self.unsaid.append(f"{hopper.name}'s input, the chain folder {'/'.join(source)} "
-                               "several hoppers fill: hop names a folder for that")
+        elif not fed_by:
+            self.unsaid.append(f"{hopper.name}'s input, a chain folder nothing fills")
             head = name
+        else:
+            edge = fed_by[0]
+            if edge.kind == UNPROCESSED:
+                head = f"#{edge.feeder} 2| {name}"
+            else:
+                globs = (self.branch_globs(edge.feeder, hopper.name) or []) if edge.within else []
+                head = " ".join([f"#{edge.feeder}", *(quote(g) for g in globs), "|", name])
+            for other in fed_by[1:]:
+                self.unsaid.append(f"#{other.feeder} feeds {hopper.name} too: hop names a folder for several "
+                                   "hoppers to fill")
 
         line, rules = head, self.rules(hopper)
         output = hopper.output_folder
         template = rules.pop("output template", None)
-        if output is not None and self.chain(output) is None and (hopper.output or template):
+        if output is not None and not self.is_chain(output) and (hopper.output or template):
             given = self.folder(str(output), template)
             if given:
                 line += f" > {given}"
         aside = hopper.unprocessed_folder
-        if hopper.unprocessed and aside is not None and self.chain(aside) is None:
+        if hopper.unprocessed and aside is not None and not self.is_chain(aside):
             given = self.folder(str(aside))
             if given:
                 line += f" 2> {given}"
@@ -314,7 +319,7 @@ class Printer:
 
     def move_rules(self, hopper: Hopper) -> list[blueprint.Rule] | None:
         command = hopper.command
-        if command is None or command.source.kind != contract.HOPPER or command.written == contract.NONE:
+        if command is None or command.source.kind != contract.STANDARD or command.written == contract.NONE:
             return None
         return blueprint.move_rules(list(command.arguments))
 
@@ -335,9 +340,8 @@ class Printer:
             rules = rules[:-1]
         if not rules:
             return {}
-        branches = {h.input_folder.name for h in self.stack.hoppers
-                    if (self.chain(h.input_folder) or ())[:2] == ("pass", hopper.name)
-                    and len(self.chain(h.input_folder)) == 3}
+        takers = {h.name: h for h in self.stack.hoppers
+                  if any(edge.feeder == hopper.label and edge.within for edge in self.feeding(h))}
         if len(rules) == 1 and not rules[0].globs and rules[0].destination:
             return {"output template": rules[0].destination}
         found = []
@@ -345,12 +349,11 @@ class Printer:
         for rule in rules:
             destination = rule.destination or FOLLOWS
             branch = destination.split("/", 1)[0]
-            if branch in branches and destination == f"{branch}/{FOLLOWS}":
-                for taker in self.stack.hoppers:            # its taker's line, in the rules' order
-                    if self.chain(taker.input_folder) == ("pass", hopper.name, branch):
-                        found += self.lines(taker)
+            if branch in takers and destination == f"{branch}/{FOLLOWS}":
+                if self.feeding(takers[branch])[0].feeder == hopper.label:
+                    found += self.lines(takers[branch])     # its taker's line, in the rules' order
                 continue
-            if self.chain(output) is not None:
+            if self.is_chain(output):
                 self.unsaid.append(f"{hopper.name}'s rule {' '.join(rule.globs) or '*'} -> {destination}, "
                                    "into a chain folder: hop says that only for a branch")
                 continue

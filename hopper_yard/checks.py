@@ -9,13 +9,14 @@ hopper image (design rule 3), which isn't done here yet.
 """
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 
 from . import blueprint
+from hopper.spec import folders
+
 from .compose import project_name_problem
-from .model import YARD_FOLDER, Stack, is_aside_pipe
+from .model import STACK_FOLDER, Hopper, Stack
 
 
 @dataclass
@@ -92,38 +93,8 @@ def nested_watchers(stack: Stack) -> list[Problem]:
 
 def circles(stack: Stack) -> list[Problem]:
     """No hopper feeds itself, directly or round a circle of hoppers: files would never leave."""
-    feeds: dict[str, list[str]] = {hopper.label: [] for hopper in stack.hoppers}
-    for folder in stack.folders().values():
-        for feeder in folder.filled_by + folder.set_aside_by:
-            for taker in folder.watched_by:
-                if taker not in feeds.setdefault(feeder, []):
-                    feeds[feeder].append(taker)
-
-    problems, reported = [], set()
-    for start in feeds:
-        for circle in _circles_from(start, feeds):
-            if frozenset(circle) not in reported:
-                reported.add(frozenset(circle))
-                problems.append(Problem("files go round in a circle: " + " → ".join(circle + [circle[0]]),
-                                        circle))
-    return problems
-
-
-def _circles_from(start: str, feeds: dict[str, list[str]]) -> list[list[str]]:
-    """Every path from start that comes back to start, without passing through it twice."""
-    found, path = [], [start]
-
-    def walk(name):
-        for taker in feeds.get(name, []):
-            if taker == start:
-                found.append(list(path))
-            elif taker not in path:
-                path.append(taker)
-                walk(taker)
-                path.pop()
-
-    walk(start)
-    return found
+    return [Problem("files go round in a circle: " + " → ".join(circle + circle[:1]), circle)
+            for circle in stack.graph().circles()]
 
 
 def own_path(stack: Stack) -> list[Problem]:
@@ -173,25 +144,48 @@ def one_share(stack: Stack) -> list[Problem]:
 def broken_pipes(stack: Stack) -> list[Problem]:
     """No hopper watches a chain folder that nothing fills any more: what fed
     it was changed or removed, and the two have to be connected again."""
-    return [Problem(f"{folder.watched_by[0]} watches {folder.path}, which nothing fills any more: "
-                    "connect it to the hopper that should feed it",
-                    list(folder.watched_by), str(folder.path))
-            for folder in stack.folders().values()
-            if folder.is_chain_folder and folder.watched_by and not (folder.filled_by or folder.set_aside_by)]
+    problems = []
+    for folder in stack.folders().values():
+        if not folder.is_chain_folder or not folder.watched_by or folder.filled_by or folder.set_aside_by:
+            continue
+        splitters = [hopper.label for hopper in stack.hoppers if is_split(hopper) and folder.taker
+                     and hopper.output_folder == folder.path.parent]
+        rule = f", or give {splitters[0]} a move rule into {folder.taker}" if splitters else ""
+        problems.append(Problem(f"{folder.watched_by[0]} watches {folder.path}, which nothing fills any more: "
+                                f"connect it to the hopper that should feed it{rule}",
+                                list(folder.watched_by), str(folder.path)))
+    return problems
+
+
+def is_split(hopper: Hopper) -> bool:
+    """Whether a hopper's output is the stack's own folder, holding every chain folder."""
+    return hopper.output_folder is not None and (folders.chain(str(hopper.output_folder)) or ("", ""))[1] is None
 
 
 def namespaces(stack: Stack) -> list[Problem]:
-    """Each hidden folder keeps to its own: .hopperyard/<stack> holds this
-    stack's chain folders and nothing else, and .hopper holds hoppers'
-    workspaces, which no hopper watches or fills. A hopper sets aside into the
-    yard only through an aside pipe (.hopperyard/<stack>/aside/<watcher>)."""
+    """Each hidden folder keeps to its own: .hopperstack/<stack> holds this
+    stack's chain folders and nothing else, each watched by the hopper it's named
+    after, and .hopper holds hoppers' workspaces, which no hopper watches or
+    fills. A hopper sets aside into .hopperstack only to feed another."""
     problems = []
-    for folder in stack.folders().values():
+    used = stack.folders()
+    for folder in used.values():
         users = folder.watched_by + folder.filled_by + folder.set_aside_by
-        if folder.is_chain_folder and folder.stack != stack.name:
+        if folder.is_old_chain_folder:
+            feeders = " and ".join(dict.fromkeys(folder.filled_by + folder.set_aside_by)) or "its feeder"
+            if folder.watched_by:
+                problems.append(Problem(f"{folder.path} is where hopper-yard kept the folder between two hoppers "
+                                        f"before 0.10: connect {feeders} to {folder.watched_by[0]} again, and it's "
+                                        "in .hopperstack", users, str(folder.path)))
+            elif not folder.fans_out:
+                problems.append(Problem(f"{folder.path} is where hopper-yard kept chain folders before 0.10, and "
+                                        f"no hopper watches it: give {feeders} another output", users, str(folder.path)))
+        elif folder.is_chain_folder and folder.stack != stack.name:
             problems.append(Problem(f"{folder.path} is in the chain folders of stack "
                                     f"{folder.stack}, not {stack.name}: a pipeline stays inside "
                                     "one stack", users, str(folder.path)))
+        elif folder.is_chain_folder and folder.watched_by:
+            problems += _someone_elses_pipe(folder)
         elif blueprint.WORKSPACE_FOLDER in folder.path.parts:
             problems.append(Problem(f"{folder.path} is inside .hopper, where hoppers keep their "
                                     "workspaces: use a folder of its own", users, str(folder.path)))
@@ -202,88 +196,78 @@ def namespaces(stack: Stack) -> list[Problem]:
         for setting, what in ((blueprint.UNPROCESSED, "sets files aside"),
                               (blueprint.WORKSPACE, "keeps its workspace")):
             folder = PurePosixPath(uses[setting])
-            if setting == blueprint.UNPROCESSED and is_aside_pipe(folder):
+            if STACK_FOLDER not in folder.parts:
+                continue
+            if setting == blueprint.UNPROCESSED and used[folder].watched_by:
                 continue                    # its leftovers feed another hopper (.hop's 2|)
-            if YARD_FOLDER in folder.parts:
-                problems.append(Problem(f"{hopper.label} {what} inside .hopperyard ({uses[setting]}), "
-                                        "which holds only the folders between hoppers",
-                                        [hopper.label], uses[setting]))
+            problems.append(Problem(f"{hopper.label} {what} inside .hopperstack ({uses[setting]}), "
+                                    "which holds only the folders between hoppers",
+                                    [hopper.label], uses[setting]))
     return problems
+
+
+def _someone_elses_pipe(folder) -> list[Problem]:
+    """A chain folder is watched by the hopper it's named after, whole."""
+    watcher = folder.watched_by[0]
+    feeders = " and ".join(dict.fromkeys(folder.filled_by + folder.set_aside_by)) or "its feeder"
+    if folder.taker is None:
+        said = f"{watcher} watches {folder.path}, which holds every folder between the stack's hoppers"
+    elif folder.taker != watcher:
+        said = f"{watcher} watches {folder.path}, the folder that feeds a hopper called {folder.taker}"
+    elif folder.path.name != watcher:
+        said = f"{watcher} watches {folder.path}, only a part of the folder that feeds it"
+    else:
+        return []
+    return [Problem(f"{said}: connect {feeders} to {watcher} again", [watcher], str(folder.path))]
 
 
 def move_rules(stack: Stack) -> list[Problem]:
     """hopper's move (copy, rename) does what the board shows: a rule with no
     globs yet ("" matches nothing: written for you to fill in) places nothing,
-    and a splitter's rules put every file into a branch a hopper watches, never
-    loose in its output, where no hopper would take it. A processor's own naming
-    can't be read from here, so only move is looked at."""
+    and a splitter's rules put every file into a folder a hopper watches, never
+    loose in its output, where no hopper would take it. Another processor's own
+    naming can't be read from here, so it can't have the stack's own folder as
+    its output."""
     problems = []
-    folders = stack.folders()
+    used = stack.folders()
     for hopper in stack.hoppers:
-        words = hopper.words
-        if not words or words[0] not in blueprint.MOVE_WORDS:
+        if hopper.runs not in ("built-in", "unchosen"):
+            if is_split(hopper):
+                problems.append(Problem(f"{hopper.decides_itself}, and its output holds every folder between "
+                                        "the stack's hoppers: give it a folder of its own", [hopper.label]))
             continue
-        rules = blueprint.move_rules(words[1:])
+        rules = blueprint.move_rules(hopper.command.arguments)
         for rule in rules:
             if rule.destination and rule.globs and not any(rule.globs):
                 problems.append(Problem(f"{hopper.label}'s rule into {rule.destination} has no "
                                         "globs yet, so it moves nothing: type them in its form",
                                         [hopper.label]))
-        output = folders.get(hopper.output_folder) if hopper.output_folder else None
-        if output is None or not output.fans_out:
+        output = hopper.output_folder
+        watched = sorted(folder.path.name for folder in used.values()
+                         if folder.watched_by and folder.path.parent == output)
+        if output is None or not (is_split(hopper) or used[output].fans_out):
             continue
-        watched = set()
-        for folder in folders.values():
-            if folder.watched_by and folder.path.parent == output.path:
-                watched.add(folder.path.name)
         if not rules:
-            problems.append(Problem(f"{hopper.label} moves every file into {output.path.name} as it "
+            problems.append(Problem(f"{hopper.label} moves every file into {output.name} as it "
                                     "arrived, outside its branches, where no hopper takes it: give "
                                     "it a rule into each branch", [hopper.label]))
             continue
-        reached = set()
         for rule in rules:
+            if rule.destination is None and rule.globs and not any(rule.globs):
+                continue                        # none: it places nothing
             where = rule.destination.split("/", 1)[0] if rule.destination else None
             if where is not None and blueprint.is_template(where):
-                branches = chosen_branches(where)
-                if branches is None:
-                    reached = None              # the branch comes from another field: can't tell
-                    continue
-                for branch in branches:
+                for branch in blueprint.chosen_branches(where) or []:       # another field: can't tell
                     if branch not in watched:
                         problems.append(Problem(f"{hopper.label}'s {where} chooses {branch}, which no "
-                                                f"hopper takes from ({', '.join(sorted(watched))}): add one, "
+                                                f"hopper takes from ({', '.join(watched)}): add one, "
                                                 "or choose from fewer", [hopper.label]))
-                if reached is not None:
-                    reached |= set(branches)
-                continue
-            if reached is not None and where is not None:
-                reached.add(where)
-            if where not in watched:
+            elif where not in watched:
                 placed = rule.destination or "where they arrived"
                 problems.append(Problem(f"{hopper.label} moves {' '.join(rule.globs) or 'every file left'} "
-                                        f"to {placed}, outside its branches ({', '.join(sorted(watched))}), "
+                                        f"to {placed}, outside its branches ({', '.join(watched)}), "
                                         "where no hopper takes them", [hopper.label]))
-        for branch in sorted(watched):
-            if reached is None:
-                break                           # a field we can't read decides: say nothing
-            if branch not in reached:
-                problems.append(Problem(f"{hopper.label} has no move rule into its branch {branch}, "
-                                        "so nothing reaches it", [hopper.label]))
     return problems
-
-
-CHOOSE = re.compile(r"\{choose:(\d+)\}")
-
-
-def chosen_branches(where: str) -> list[str] | None:
-    """The branches a destination's first folder can be when its only field is
-    move's {choose:N} (enc{choose:3}: enc0, enc1, enc2), or None when another
-    field decides it, which can't be told from here."""
-    found = CHOOSE.findall(where)
-    if len(found) != 1 or blueprint.is_template(CHOOSE.sub("", where)):
-        return None
-    return [CHOOSE.sub(str(number), where) for number in range(int(found[0]))]
 
 
 CHECKS = (stack_name, hopper_names, inputs, one_watcher, nested_watchers, circles, own_path, one_share,

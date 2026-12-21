@@ -27,7 +27,7 @@ services:
     environment:
       HOPPER_NAME: split
       HOPPER_INPUT: ${BOOKS:-/volume2/books}/_download
-      HOPPER_OUTPUT: ${BOOKS:-/volume2/books}/.hopperyard/pdf/pass/split
+      HOPPER_OUTPUT: ${BOOKS:-/volume2/books}/.hopperstack/pdf
       HOPPER_UNPROCESSED: ${BOOKS:-/volume2/books}/_unsorted
       HOPPER_PROCESS: |-
         move
@@ -48,7 +48,7 @@ services:
       stack.env
     environment:
       HOPPER_NAME: convert
-      HOPPER_INPUT: ${BOOKS:-/volume2/books}/.hopperyard/pdf/pass/split/convert
+      HOPPER_INPUT: ${BOOKS:-/volume2/books}/.hopperstack/pdf/convert
       HOPPER_OUTPUT: ${BOOKS:-/volume2/books}/converted
       HOPPER_UNPROCESSED: ${BOOKS:-/volume2/books}/_unsorted
       HOPPER_WORKSPACE: ${BOOKS:-/volume2/books}/.hopper/convert
@@ -68,7 +68,7 @@ services:
       stack.env
     environment:
       HOPPER_NAME: pdfs
-      HOPPER_INPUT: ${BOOKS:-/volume2/books}/.hopperyard/pdf/pass/split/pdfs
+      HOPPER_INPUT: ${BOOKS:-/volume2/books}/.hopperstack/pdf/pdfs
       HOPPER_OUTPUT: ${BOOKS:-/volume2/books}/converted
       HOPPER_UNPROCESSED: ${BOOKS:-/volume2/books}/_unsorted
       HOPPER_WORKSPACE: ${BOOKS:-/volume2/books}/.hopper/pdfs

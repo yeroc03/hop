@@ -65,7 +65,7 @@ services:
     environment:
       HOPPER_NAME: split
       HOPPER_INPUT: ${PHOTOS:-/volume2/photos}/_staged
-      HOPPER_OUTPUT: ${PHOTOS:-/volume2/photos}/.hopperyard/family/pass/split
+      HOPPER_OUTPUT: ${PHOTOS:-/volume2/photos}/.hopperstack/family
       HOPPER_UNPROCESSED: ${PHOTOS:-/volume2/photos}/_unsorted
       HOPPER_PROCESS: |-
         move
@@ -88,7 +88,7 @@ services:
       stack.env
     environment:
       HOPPER_NAME: shots
-      HOPPER_INPUT: ${PHOTOS:-/volume2/photos}/.hopperyard/family/pass/split/shots
+      HOPPER_INPUT: ${PHOTOS:-/volume2/photos}/.hopperstack/family/shots
       HOPPER_OUTPUT: ${PHOTOS:-/volume2/photos}/screenshots
       HOPPER_UNPROCESSED: ${PHOTOS:-/volume2/photos}/_unsorted
       HOPPER_WORKSPACE: ${PHOTOS:-/volume2/photos}/.hopper/shots
@@ -110,7 +110,7 @@ services:
       stack.env
     environment:
       HOPPER_NAME: raw
-      HOPPER_INPUT: ${PHOTOS:-/volume2/photos}/.hopperyard/family/pass/split/raw
+      HOPPER_INPUT: ${PHOTOS:-/volume2/photos}/.hopperstack/family/raw
       HOPPER_OUTPUT: ${PHOTOS:-/volume2/photos}/raw
       HOPPER_UNPROCESSED: ${PHOTOS:-/volume2/photos}/_unsorted
       HOPPER_WORKSPACE: ${PHOTOS:-/volume2/photos}/.hopper/raw
@@ -132,7 +132,7 @@ services:
       stack.env
     environment:
       HOPPER_NAME: dedupe
-      HOPPER_INPUT: ${PHOTOS:-/volume2/photos}/.hopperyard/family/pass/split/dedupe
+      HOPPER_INPUT: ${PHOTOS:-/volume2/photos}/.hopperstack/family/dedupe
       HOPPER_OUTPUT: ${PHOTOS:-/volume2/photos}/_to_date
       HOPPER_UNPROCESSED: ${PHOTOS:-/volume2/photos}/_unsorted
       HOPPER_WORKSPACE: ${PHOTOS:-/volume2/photos}/.hopper/dedupe
@@ -152,7 +152,7 @@ services:
       stack.env
     environment:
       HOPPER_NAME: encode
-      HOPPER_INPUT: ${PHOTOS:-/volume2/photos}/.hopperyard/family/pass/split/encode
+      HOPPER_INPUT: ${PHOTOS:-/volume2/photos}/.hopperstack/family/encode
       HOPPER_OUTPUT: ${PHOTOS:-/volume2/photos}/_to_date
       HOPPER_UNPROCESSED: ${PHOTOS:-/volume2/photos}/_unsorted
       HOPPER_WORKSPACE: ${PHOTOS:-/volume2/photos}/.hopper/encode

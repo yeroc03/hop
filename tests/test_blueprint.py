@@ -3,7 +3,7 @@ import unittest
 
 from helpers import stack_files
 from hopper_yard import blueprint
-from hopper.contract import ContractError
+from hopper.spec.contract import ContractError
 from hopper_yard.blueprint import INPUT, NAME, OUTPUT, POSTPROCESS, PROCESS, UNPROCESSED, WORKSPACE
 from hopper_yard.translate import read_stack
 
@@ -20,9 +20,9 @@ class FillInDefaultsTests(unittest.TestCase):
 
     def test_a_relative_folder_sits_beside_the_input(self):
         uses = blueprint.fill_in_defaults({INPUT: "/volume2/movies/_download", OUTPUT: "sorted",
-                                           UNPROCESSED: ".hopperyard/s/pass/x"})
+                                           UNPROCESSED: ".hopperstack/s/x"})
         self.assertEqual(uses[OUTPUT], "/volume2/movies/sorted")
-        self.assertEqual(uses[UNPROCESSED], "/volume2/movies/.hopperyard/s/pass/x")
+        self.assertEqual(uses[UNPROCESSED], "/volume2/movies/.hopperstack/s/x")
 
     def test_an_absolute_folder_or_a_variable_is_kept(self):
         uses = blueprint.fill_in_defaults({INPUT: "${MOVIES}/_download", OUTPUT: "/volume2/tv/sorted",

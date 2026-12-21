@@ -10,10 +10,10 @@ A Stack's folders aren't stored: Stack.folders() works them out from the
 hoppers every time it's asked, so the folders on the board can never drift
 from the hoppers' settings.
 
-Each share has two hidden folders that matter here. .hopper is hopper's own:
-each hopper's workspace (.hopper/<name>). .hopperyard is hopper-yard's: the
-chain folders between hoppers, one namespace per stack
-(.hopperyard/<stack>/...). A stack of single hoppers never needs it.
+Each share has two hidden folders that matter here. .hopper holds each hopper's
+workspace (.hopper/<name>). .hopperstack holds the chain folders between
+hoppers, by stack: one for each hopper fed, named after it
+(.hopperstack/<stack>/<hopper>). A stack of single hoppers never needs it.
 """
 from __future__ import annotations
 
@@ -21,13 +21,14 @@ import re
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 
-from hopper import contract
-from hopper.contract import ContractError
+from hopper.spec import contract, folders
+from hopper.spec.contract import ContractError
+from hopper.spec.graph import Graph, Node
 
 from . import blueprint
 
-YARD_FOLDER = ".hopperyard"     # in each share: the chain folders between hoppers, by stack
-ASIDE = "aside"                 # .hopperyard/<stack>/aside/<watcher>: one hopper's leftovers, another's input
+STACK_FOLDER = folders.STACK_FOLDER     # in each share: the chain folders between hoppers, by stack
+OLD_FOLDER = ".hopperyard"              # where they were before hopper-yard 0.10 (pass/, into/, aside/)
 
 
 @dataclass
@@ -151,7 +152,7 @@ class Hopper:
         if command is None:
             return f"unknown ({(self.process or '').split()[0] if self.process else '?'!r})"
         source = command.source
-        if source.kind == contract.HOPPER:
+        if source.kind == contract.STANDARD:
             return f"hopper's own {command.words[0]}"
         if source.kind == contract.GIT:
             return str(source) + ("" if source.ref else " (unpinned)")
@@ -168,8 +169,16 @@ class Hopper:
         command = self.command
         if command is None:
             return "unknown"
-        return {contract.HOPPER: "built-in", contract.GIT: "repo",
-                contract.FOLDER: "folder"}[command.source.kind]
+        return {contract.STANDARD: "built-in", contract.GIT: "repo",
+                contract.PATH: "folder"}[command.source.kind]
+
+    @property
+    def decides_itself(self) -> str:
+        """Why its output can't be the stack's own folder, when it doesn't run hopper's
+        move: nothing says from outside where its processor puts files."""
+        command = self.command
+        name = command.source.name.removeprefix("hopper-") if command else (self.process or "?").split()[0]
+        return f"{self.label} runs {name}, which decides itself where files go"
 
     @property
     def steps(self) -> list[list[str]] | None:
@@ -192,7 +201,7 @@ class Hopper:
         except ContractError:
             pass
         for source in sources:
-            if source.kind == contract.FOLDER:
+            if source.kind == contract.PATH:
                 found.add(source.where)
         return found
 
@@ -237,17 +246,25 @@ class Folder:
 
     @property
     def is_chain_folder(self) -> bool:
-        """A folder between hoppers, made and named by hopper-yard (under .hopperyard)."""
-        return YARD_FOLDER in self.path.parts
+        """A folder between hoppers, which nobody has to name (under .hopperstack)."""
+        return STACK_FOLDER in self.path.parts
+
+    @property
+    def is_old_chain_folder(self) -> bool:
+        """One from before hopper-yard 0.10, in .hopperyard: connecting its hoppers again
+        moves it."""
+        return OLD_FOLDER in self.path.parts
 
     @property
     def stack(self) -> str | None:
-        """The stack whose namespace a chain folder is in (.hopperyard/<stack>/...)."""
-        parts = self.path.parts
-        if YARD_FOLDER not in parts:
-            return None
-        after = parts.index(YARD_FOLDER) + 1
-        return parts[after] if after < len(parts) else None
+        """The stack a chain folder is one of (.hopperstack/<stack>/...)."""
+        return (folders.chain(str(self.path)) or (None, None))[0]
+
+    @property
+    def taker(self) -> str | None:
+        """The hopper a chain folder feeds, by its name; None for the stack's own folder,
+        a splitter's output, which holds them all."""
+        return (folders.chain(str(self.path)) or (None, None))[1]
 
     @property
     def role(self) -> str:
@@ -262,17 +279,6 @@ class Folder:
         if filled:
             return "sink"
         return "orphan"
-
-
-def is_aside_pipe(path: PurePosixPath) -> bool:
-    """A chain folder one hopper sets aside into and another watches
-    (.hopperyard/<stack>/aside/<watcher>, .hop's 2|): the one case of setting
-    aside into the yard."""
-    parts = path.parts
-    if YARD_FOLDER not in parts:
-        return False
-    after = parts[parts.index(YARD_FOLDER) + 1:]
-    return len(after) == 3 and after[1] == ASIDE
 
 
 @dataclass
@@ -301,34 +307,23 @@ class Stack:
             found += [share for share in hopper.shares if share not in found]
         return found
 
+    def graph(self) -> Graph:
+        """How its hoppers join, as hopper reads it (hopper.spec.graph): by the folders they
+        use and, for a splitter, move's rules. By their labels, since a name can be missing."""
+        return Graph(Node(hopper.label, str(hopper.input_folder), str(hopper.output_folder),
+                          str(hopper.unprocessed_folder), hopper.command)
+                     for hopper in self.hoppers if hopper.input_folder is not None)
+
     def folders(self) -> dict[PurePosixPath, Folder]:
         """Every folder its hoppers use, by path, worked out from their settings."""
-        folders: dict[PurePosixPath, Folder] = {}
-
-        def folder(path: PurePosixPath) -> Folder:
-            return folders.setdefault(path, Folder(path))
-
+        found = {}
+        for folder in self.graph().folders.values():
+            path = PurePosixPath(folder.path)
+            found[path] = Folder(path, folder.watched_by, folder.filled_by, folder.set_aside_by,
+                                 fans_out=bool(folder.holds))
         for hopper in self.hoppers:
-            if hopper.input_folder is None:
-                continue
-            folder(hopper.input_folder).watched_by.append(hopper.label)
-            folder(hopper.output_folder).filled_by.append(hopper.label)
-            folder(hopper.unprocessed_folder).set_aside_by.append(hopper.label)
-            written = {hopper.input_folder: True,
-                       hopper.output_folder: hopper.output is not None,
-                       hopper.unprocessed_folder: hopper.unprocessed is not None}
-            for path, was_written in written.items():
-                if was_written and not folders[path].is_chain_folder:
-                    folders[path].named = True
-
-        # A watched folder inside a hopper's output is filled by that hopper too:
-        # a fan-out's branches (.hopperyard/<stack>/pass/split/ebooks).
-        for watched in [f for f in folders.values() if f.watched_by]:
-            for parent in watched.path.parents:
-                if parent in folders and folders[parent].filled_by:
-                    for name in folders[parent].filled_by:
-                        if name not in watched.filled_by:
-                            watched.filled_by.append(name)
-                    folders[parent].fans_out = True
-                    break
-        return folders
+            for path, written in ((hopper.input_folder, hopper.input), (hopper.output_folder, hopper.output),
+                                  (hopper.unprocessed_folder, hopper.unprocessed)):
+                if path is not None and written is not None and not found[path].is_chain_folder:
+                    found[path].named = True
+        return found

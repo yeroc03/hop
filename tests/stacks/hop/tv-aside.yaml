@@ -28,7 +28,7 @@ services:
       HOPPER_NAME: tv
       HOPPER_INPUT: ${TV:-/volume2/tv}/_download
       HOPPER_OUTPUT: ${TV:-/volume2/tv}/sorted
-      HOPPER_UNPROCESSED: ${TV:-/volume2/tv}/.hopperyard/tv-aside/aside/anime
+      HOPPER_UNPROCESSED: ${TV:-/volume2/tv}/.hopperstack/tv-aside/anime
       HOPPER_PROCESS: "${PROCESSORS}/filebot.git TheTVDB '{ny}/{n} - {s00e00} - {t}'"
       HOPPER_POSTPROCESS: |-
         cleanup;
@@ -48,7 +48,7 @@ services:
       stack.env
     environment:
       HOPPER_NAME: anime
-      HOPPER_INPUT: ${TV:-/volume2/tv}/.hopperyard/tv-aside/aside/anime
+      HOPPER_INPUT: ${TV:-/volume2/tv}/.hopperstack/tv-aside/anime
       HOPPER_OUTPUT: ${TV:-/volume2/tv}/sorted
       HOPPER_UNPROCESSED: ${TV:-/volume2/tv}/_unsorted
       HOPPER_WORKSPACE: ${TV:-/volume2/tv}/.hopper/anime

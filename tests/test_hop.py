@@ -28,7 +28,8 @@ from hopper_yard.hop.tokens import tokens
 from hopper_yard.templates import next_web_port
 from hopper_yard.model import Mount
 from hopper_yard.translate import read_stack, write_stack
-from hopper import config, contract
+from hopper import config
+from hopper.spec import contract
 
 HOP = STACKS / "hop"
 FAKE_DOCKER = Path(__file__).resolve().parent / "bin" / "docker"
@@ -579,8 +580,8 @@ class PrintingTests(unittest.TestCase):
         text = stack_text("made/fanin.yaml")
         printed = print_hop(read_stack(text), "fanin.yaml", ComposeFile(text))
         self.assertIn("// not said in hop", printed)
-        self.assertIn("into/movies several hoppers fill", printed)
-        self.assertNotIn(".hopperyard", printed.split("// not said")[0])
+        self.assertIn("#encode feeds movies too: hop names a folder for several hoppers to fill", printed)
+        self.assertNotIn(".hopperstack", printed.split("// not said")[0])
 
 
 class WritingTests(unittest.TestCase):
@@ -659,17 +660,17 @@ class AsidePipeTests(unittest.TestCase):
         edits.add_hopper(stack, "anime", "/volume2/tv", output="/volume2/tv/sorted",
                          unprocessed="/volume2/tv/_unsorted")
         self.assertEqual(edits.connect_aside(stack, "tv", "anime"),
-                         "anime deletes what it takes from aside/anime")
+                         "anime deletes what it takes")
         tv, anime = stack.hopper("tv"), stack.hopper("anime")
-        self.assertEqual(tv.unprocessed, "/volume2/tv/.hopperyard/tv/aside/anime")
+        self.assertEqual(tv.unprocessed, "/volume2/tv/.hopperstack/tv/anime")
         self.assertEqual(anime.input, tv.unprocessed)
         self.assertEqual(anime.workspace, "/volume2/tv/.hopper/anime")
         self.assertEqual(checks.check_stack(read_stack(write_stack(stack))), [])
 
     def test_setting_aside_into_any_other_chain_folder_is_still_a_problem(self):
         stack = read_stack(stack_text("hop/tv-aside.yaml"))
-        stack.hopper("tv").unprocessed = "${TV:-/volume2/tv}/.hopperyard/tv-aside/pass/x"
-        self.assertTrue(any("sets files aside inside .hopperyard" in p.message for p in checks.check_stack(stack)))
+        stack.hopper("tv").unprocessed = "${TV:-/volume2/tv}/.hopperstack/tv-aside/x"
+        self.assertTrue(any("sets files aside inside .hopperstack" in p.message for p in checks.check_stack(stack)))
 
 
 class CommandTests(unittest.TestCase):

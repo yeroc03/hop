@@ -37,7 +37,7 @@ class FolderRuleTests(unittest.TestCase):
         self.assertEqual(len(problems), 1)
         self.assertIn("nothing fills", problems[0].message)
         self.assertEqual((problems[0].hoppers, problems[0].folder),
-                         (["movies"], "/volume2/movies/.hopperyard/broken/pass/filter"))
+                         (["movies"], "/volume2/movies/.hopperstack/broken/movies"))
 
     def test_two_hoppers_on_one_folder(self):
         found = messages(hopper("a", "/volume2/movies/_download", "sorted"),
@@ -86,10 +86,10 @@ class FolderRuleTests(unittest.TestCase):
 
 
 class NamespaceTests(unittest.TestCase):
-    """.hopperyard/<stack> holds only this stack's chain folders; .hopper only workspaces."""
+    """.hopperstack/<stack> holds only this stack's chain folders; .hopper only workspaces."""
 
     def test_a_chain_folder_of_another_stack(self):
-        found = messages(hopper("a", "/volume2/movies/_download", "/volume2/movies/.hopperyard/other/pass/a"),
+        found = messages(hopper("a", "/volume2/movies/_download", "/volume2/movies/.hopperstack/other/b"),
                          name="mine")
         self.assertEqual(len(found), 1)
         self.assertIn("is in the chain folders of stack other, not mine", found[0])
@@ -101,16 +101,23 @@ class NamespaceTests(unittest.TestCase):
                                  "their workspaces: use a folder of its own"])
 
     def test_set_aside_or_workspace_inside_the_yard(self):
-        chained = hopper("b", "/volume2/movies/.hopperyard/test/pass/a", "/volume2/movies/sorted")
-        found = messages(hopper("a", "/volume2/movies/_download", "/volume2/movies/.hopperyard/test/pass/a"),
+        chained = hopper("b", "/volume2/movies/.hopperstack/test/b", "/volume2/movies/sorted")
+        found = messages(hopper("a", "/volume2/movies/_download", "/volume2/movies/.hopperstack/test/b"),
                          chained)
+        self.assertEqual(found, [])                 # hopper's own defaults are beside .hopperstack
+        chained.unprocessed = "/volume2/movies/.hopperstack/test/left"
+        chained.workspace = "/volume2/movies/.hopperstack/test/.hopper/b"
+        found = messages(hopper("a", "/volume2/movies/_download", "/volume2/movies/.hopperstack/test/b"), chained)
         self.assertEqual(len(found), 2)
-        self.assertIn("b sets files aside inside .hopperyard (/volume2/movies/.hopperyard/test/pass/_unprocessed)",
-                      found[0])
-        self.assertIn("b keeps its workspace inside .hopperyard", found[1])
-        chained.unprocessed, chained.workspace = "/volume2/movies/_unsorted", "/volume2/movies/.hopper/b"
-        self.assertEqual(messages(hopper("a", "/volume2/movies/_download",
-                                         "/volume2/movies/.hopperyard/test/pass/a"), chained), [])
+        self.assertIn("b sets files aside inside .hopperstack (/volume2/movies/.hopperstack/test/left)", found[0])
+        self.assertIn("b keeps its workspace inside .hopperstack", found[1])
+
+    def test_a_hopper_watches_the_folder_that_has_its_name(self):
+        """That's how everything knows whose it is: hop's lines, the board's labels."""
+        found = messages(hopper("a", "/volume2/movies/_download", "/volume2/movies/.hopperstack/test/c"),
+                         hopper("b", "/volume2/movies/.hopperstack/test/c", "/volume2/movies/sorted"))
+        self.assertEqual(found, ["b watches /volume2/movies/.hopperstack/test/c, the folder that feeds a hopper "
+                                 "called c: connect a to b again"])
 
 
 class NameAndInputTests(unittest.TestCase):
@@ -128,7 +135,7 @@ class NameAndInputTests(unittest.TestCase):
         stack = read_stack(text)
         self.assertEqual(stack.hoppers[0].label, "(odd)")
         found = [problem.message for problem in checks.check_stack(stack)]
-        self.assertIn("service odd: HOPPER_NAME is required: the hopper's name", found)
+        self.assertIn("service odd: a hopper's name is required", found)
 
     def test_inputs(self):
         found = messages(hopper("a", None), hopper("b", "relative/in"))

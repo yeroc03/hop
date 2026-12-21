@@ -1,5 +1,5 @@
 # A chain of three hoppers on one share: filter -> encode -> movies.
-# The folders between them are hopper-yard's (.hopperyard/chain/pass/<feeder>),
+# The folders between them are hopper-yard's (.hopperstack/chain/<the hopper fed>),
 # and the two hoppers fed from them keep their workspaces in the share's
 # .hopper and set aside into its own _unsorted.
 name: chain
@@ -15,7 +15,7 @@ services:
     environment:
       HOPPER_NAME: filter
       HOPPER_INPUT: /volume2/movies/_download
-      HOPPER_OUTPUT: .hopperyard/chain/pass/filter    # relative: beside the input
+      HOPPER_OUTPUT: .hopperstack/chain/encode    # relative: beside the input
       HOPPER_UNPROCESSED: _unsorted
       HOPPER_PROCESS: move *.mkv *.mp4
       HOPPER_POSTPROCESS: cleanup
@@ -27,8 +27,8 @@ services:
     <<: *hopper
     environment:
       HOPPER_NAME: encode
-      HOPPER_INPUT: /volume2/movies/.hopperyard/chain/pass/filter
-      HOPPER_OUTPUT: /volume2/movies/.hopperyard/chain/pass/encode
+      HOPPER_INPUT: /volume2/movies/.hopperstack/chain/encode
+      HOPPER_OUTPUT: /volume2/movies/.hopperstack/chain/movies
       HOPPER_UNPROCESSED: /volume2/movies/_unsorted
       HOPPER_WORKSPACE: /volume2/movies/.hopper/encode
       HOPPER_PROCESS: ${PROCESSORS}/ffmpeg.git@v1.0
@@ -41,7 +41,7 @@ services:
     <<: *hopper
     environment:
       HOPPER_NAME: movies
-      HOPPER_INPUT: /volume2/movies/.hopperyard/chain/pass/encode
+      HOPPER_INPUT: /volume2/movies/.hopperstack/chain/movies
       HOPPER_OUTPUT: /volume2/movies/sorted
       HOPPER_UNPROCESSED: /volume2/movies/_unsorted
       HOPPER_WORKSPACE: /volume2/movies/.hopper/movies

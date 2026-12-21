@@ -18,7 +18,7 @@ services:
     image: hopper:latest
     environment:
       HOPPER_NAME: movies
-      HOPPER_INPUT: /volume2/movies/.hopperyard/broken/pass/filter
+      HOPPER_INPUT: /volume2/movies/.hopperstack/broken/movies
       HOPPER_WORKSPACE: /volume2/movies/.hopper/movies
       HOPPER_OUTPUT: /volume2/movies/sorted
       HOPPER_UNPROCESSED: /volume2/movies/_unsorted

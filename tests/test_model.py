@@ -18,12 +18,12 @@ class FolderTests(unittest.TestCase):
         roles = {str(path): folder.role for path, folder in found.items()}
         self.assertEqual(roles, {
             "/volume2/movies/_download": "source",
-            "/volume2/movies/.hopperyard/chain/pass/filter": "passed through",
-            "/volume2/movies/.hopperyard/chain/pass/encode": "passed through",
+            "/volume2/movies/.hopperstack/chain/encode": "passed through",
+            "/volume2/movies/.hopperstack/chain/movies": "passed through",
             "/volume2/movies/sorted": "sink",
             "/volume2/movies/_unsorted": "sink",
         })
-        between = found[P("/volume2/movies/.hopperyard/chain/pass/filter")]
+        between = found[P("/volume2/movies/.hopperstack/chain/encode")]
         self.assertEqual((between.filled_by, between.watched_by), (["filter"], ["encode"]))
         self.assertTrue(between.is_chain_folder)
         self.assertEqual(between.stack, "chain")
@@ -33,8 +33,8 @@ class FolderTests(unittest.TestCase):
         found = folders("made/fanout.yaml")
         self.assertTrue(found[P("/volume2/books/_download")].named)
         self.assertTrue(found[P("/volume2/books/sorted")].named)
-        self.assertFalse(found[P("/volume2/books/.hopperyard/fanout/pass/split")].named)
-        self.assertFalse(found[P("/volume2/books/.hopperyard/fanout/pass/split/ebooks")].named)
+        self.assertFalse(found[P("/volume2/books/.hopperstack/fanout")].named)
+        self.assertFalse(found[P("/volume2/books/.hopperstack/fanout/ebooks")].named)
         self.assertTrue(found[P("/volume2/books/_unprocessed")].named)    # ebooks names it
         unset = folders("nas/media.yaml")       # every folder there is named
         self.assertTrue(all(folder.named for folder in unset.values()))
@@ -46,27 +46,27 @@ class FolderTests(unittest.TestCase):
 
     def test_fan_out_branches_are_filled_by_the_splitter(self):
         found = folders("made/fanout.yaml")
-        base = found[P("/volume2/books/.hopperyard/fanout/pass/split")]
+        base = found[P("/volume2/books/.hopperstack/fanout")]
         self.assertEqual((base.role, base.fans_out), ("fans out", True))
         for branch in ("ebooks", "audiobooks"):
-            folder = found[P(f"/volume2/books/.hopperyard/fanout/pass/split/{branch}")]
+            folder = found[P(f"/volume2/books/.hopperstack/fanout/{branch}")]
             self.assertEqual((folder.filled_by, folder.watched_by, folder.role),
                              (["split"], [branch], "passed through"))
 
     def test_fan_in(self):
         found = folders("made/fanin.yaml")
-        into = found[P("/volume2/movies/.hopperyard/fanin/into/movies")]
+        into = found[P("/volume2/movies/.hopperstack/fanin/movies")]
         self.assertEqual((into.filled_by, into.watched_by), (["filter", "encode"], ["movies"]))
         self.assertEqual(found[P("/volume2/movies/sorted")].filled_by, ["movies", "camera"])
 
     def test_a_broken_pipe_is_a_handoff_nothing_fills(self):
         found = folders("made/broken.yaml")
-        pipe = found[P("/volume2/movies/.hopperyard/broken/pass/filter")]
+        pipe = found[P("/volume2/movies/.hopperstack/broken/movies")]
         self.assertEqual((pipe.role, pipe.filled_by, pipe.is_chain_folder), ("source", [], True))
 
     def test_variables_are_kept_in_paths(self):
         found = folders("made/awkward.yaml")
-        self.assertEqual(found[P("${MOVIES}/.hopperyard/awkward/pass/filter")].role, "passed through")
+        self.assertEqual(found[P("${MOVIES}/.hopperstack/awkward/movies")].role, "passed through")
 
     def test_a_hopper_without_an_input_has_no_folders(self):
         self.assertEqual(read_stack("services: {}\n").folders(), {})

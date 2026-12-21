@@ -1,5 +1,5 @@
 # Fan-out: split sorts what arrives into two branches of its output, and a
-# hopper watches each branch (.hopperyard/fanout/pass/split/<branch>).
+# hopper watches each branch (.hopperstack/fanout/<the hopper fed>).
 name: fanout
 
 services:
@@ -8,7 +8,7 @@ services:
     environment:
       HOPPER_NAME: split
       HOPPER_INPUT: /volume2/books/_download
-      HOPPER_OUTPUT: .hopperyard/fanout/pass/split
+      HOPPER_OUTPUT: .hopperstack/fanout
       HOPPER_PROCESS: >-
         move
         *.epub *.mobi *.pdf   ebooks/{name}
@@ -19,7 +19,7 @@ services:
     image: hopper:latest
     environment:
       HOPPER_NAME: ebooks
-      HOPPER_INPUT: /volume2/books/.hopperyard/fanout/pass/split/ebooks
+      HOPPER_INPUT: /volume2/books/.hopperstack/fanout/ebooks
       HOPPER_WORKSPACE: /volume2/books/.hopper/ebooks
       HOPPER_OUTPUT: /volume2/books/sorted
       HOPPER_UNPROCESSED: /volume2/books/_unprocessed
@@ -30,7 +30,7 @@ services:
     image: hopper:latest
     environment:
       HOPPER_NAME: audiobooks
-      HOPPER_INPUT: /volume2/books/.hopperyard/fanout/pass/split/audiobooks
+      HOPPER_INPUT: /volume2/books/.hopperstack/fanout/audiobooks
       HOPPER_WORKSPACE: /volume2/books/.hopper/audiobooks
       HOPPER_OUTPUT: /volume2/books/audiobook
       HOPPER_UNPROCESSED: /volume2/books/_unprocessed
