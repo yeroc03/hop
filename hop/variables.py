@@ -8,7 +8,8 @@
 
 A default can hold variables of its own. ``fill`` gives the text compose would use.
 ``refer`` is for a text that will be passed around: a variable that has a value keeps its
-name there, since nobody can tell from outside which ones are secrets.
+name there, since nobody can tell from outside which ones are secrets. ``read_env`` reads
+an env file, where they come from.
 """
 from __future__ import annotations
 
@@ -107,6 +108,33 @@ def _text(text: str, values: Mapping[str, str], known: Callable[[Variable], str]
         else:
             found.append(missing(part))
     return "".join(found)
+
+
+# -- env files ---------------------------------------------------------------------------------
+
+ENV_LINE = re.compile(r"""^[ \t]*(?:export[ \t]+)?(?P<name>[A-Za-z_][A-Za-z0-9_.]*)[ \t]*[=:][ \t]*
+                          (?:'(?P<single>[^']*)'|"(?P<double>(?:\\.|[^"\\])*)"|(?P<plain>[^\n]*))""",
+                      re.MULTILINE | re.DOTALL | re.VERBOSE)
+COMMENT = re.compile(r"(?:^|\s)#.*")
+ESCAPED = re.compile(r"\\(.)", re.DOTALL)
+ESCAPES = {"n": "\n", "r": "\r", "t": "\t", "$": "$$"}      # \$ is a dollar sign, which $$ says to fill
+
+
+def read_env(text: str, before: Mapping[str, str] | None = None) -> dict[str, str]:
+    """What an env file says, as compose reads it: variables filled in from the lines above (and
+    from before, the files read first), nothing put for one that has no value, a comment after a
+    value left out, and what's in single quotes left alone."""
+    known = dict(before or {})
+    found = {}
+    for line in ENV_LINE.finditer(text):
+        if line["single"] is not None:
+            value = line["single"]
+        else:
+            written = COMMENT.sub("", line["plain"]).strip() if line["double"] is None else \
+                ESCAPED.sub(lambda escape: ESCAPES.get(escape[1], escape[1]), line["double"])
+            value = _text(written, known, lambda variable: known[variable.name], lambda variable: "")
+        known[line["name"]] = found[line["name"]] = value
+    return found
 
 
 def names(text: str) -> set[str]:

@@ -1,0 +1,101 @@
+# CLAUDE.md
+
+Notes for an AI agent picking up this repository. The README says what hop is, `docs/language.md` is the
+language, `docs/formats.md` what each form holds and loses. The reasoning is in the claude.ai project
+"hopper": `claude/hopper-manager/hop.md` (the language), `claude/hopper/exchange.md` (the JSON) and
+`claude/hopper/repositories.md` (which repository holds what, and why).
+
+## What hop is
+
+A stack of hoppers read from one form and written as another. It's a library too: hopper-yard is built
+on it. It **doesn't** deploy, commit, run Docker or keep anything: that's hopper-yard's.
+
+What a hopper is comes from hopper (`external/hopper`, a git submodule: clone with `--recurse-submodules`),
+and only from its spec, `hopper.spec`. `external/hopper/docs/spec.md` and `docs/stack.md` describe it.
+
+```
+.hop ──compile──▶                 ──▶ .hop
+.yaml ─────────▶  a compose file  ──▶ .json
+.json ─────────▶                  ──▶ graph ──▶ mermaid
+```
+
+## Rules that must not be broken
+
+1. **Going round changes nothing a hopper does.** Any way through `hop`, `compose` and `json` ends in the same
+   JSON (`test_cli.ConvertingTests.test_every_way_round_ends_in_the_same_stack`).
+2. **Nothing is left out quietly.** What a form has no room for is a note, or a comment at the end of a `.hop`.
+3. **No secret's value leaves an env file.** hop can't tell which variables are secrets, so any that isn't one of
+   hopper's settings (or `PUID`, `PGID`, `TZ`) is written by name: `variables.refer`, never `variables.fill`. Tests
+   put a word in the env files and look for it everywhere.
+4. **A compose file is changed in place** (`translate.write_stack`): one setting changed is one value changed, and a
+   stack nobody changed comes back byte for byte.
+5. **hopper's rules are hopper's.** `blueprint.py` reads settings through `hopper.spec`, with what compose needs
+   around it. Nothing else of hopper is imported, and nothing of hopper-yard (`test_boundaries.py`).
+6. **The compiler never invents or repairs.** A line that can't work is a problem at that line.
+7. **hop never writes over a file** without `--force`.
+
+## Code map
+
+```
+hop/
+  cli.py        the command: arguments, reading and writing files, what's said, the exit status
+  formats.py    the forms: FORMATS, format_of (a file's name), looks_like (a text); read (anything -> Read: a
+                compose file, its env files, what's wrong), write (Read -> a form, and what it has no room for)
+  exchange.py   compose <-> hopper's JSON. from_compose: each hopper from its service, Env (its env files) filled
+                in or named; to_compose: templates' new file, _shares worked out from the folders
+  drawing.py    graph (from hopper.spec.graph) and mermaid (from graph's result)
+  variables.py  compose's ${NAMES}: parts, fill (values), refer (names), names; read_env (an env file, as compose reads it)
+  blueprint.py  hopper's rules, through hopper.spec: settings as compose writes them, same_meaning,
+                PROCESSORS/POSTPROCESSORS (in_organization, organization_of), CONTAINER_VARIABLES
+  compose.py    a compose file through yaml-edit: name, services, environment, env files, volumes; set in place.
+                Knows nothing of hoppers
+  model.py      Stack, Hopper, Folder, Share, Mount: plain data, folders worked out from the hoppers
+  translate.py  read_stack (text -> Stack), write_stack (Stack -> text, in place)
+  templates.py  what's written new: a stack's file, a hopper's service; Setup
+  checks.py     the stack's checks, a small function each; check_stack runs them all
+  edits.py      actions on a stack: add_hopper, connect, fan_out, connect_aside ... (hopper-yard's board, and
+                build.py, use them)
+  language/     the .hop compiler, in stages: tokens, parse, names, facts, build (replays the facts as edits), checks,
+                and here writing (onto: into a file that's there). preprocessor (^base's options), mistakes
+                (error, problem, warning, note), printer (a stack as .hop)
+tests/          unittest; stacks/ holds the test stacks (helpers.py says which are what; hop/ has each example .hop
+                beside the compose file it compiles to, compared byte for byte)
+```
+
+## Working on it
+
+```
+cd tests && python3 -m unittest          # about 20 s
+python3 -m pyflakes hop tests
+python3 -m hop tests/stacks/hop/tv.hop   # from a clone (needs yaml-edit)
+```
+
+- With `docker compose` installed, what's written is checked with `docker compose config`
+  (`helpers.compose_problem`).
+- `tests/test_docs.py` compiles every ```` ```hop ```` block in the documentation and compares its tables with the
+  code. A fragment that isn't a whole file is a ```` ```text ```` block.
+- yaml-edit (pinned, 0.2.1) is the only dependency besides hopper. hopper isn't listed in `pyproject.toml`, since
+  PyPI has a stranger's package of that name.
+- A change to the language: `tokens` or `parse` or `names`, then `printer` (it has to print what compiles back to the
+  same file), an example in `tests/stacks/hop`, `docs/language.md`, and hopper-yard's `web/src/pane/hopLanguage.js`
+  (the board's colours).
+- Taking up a newer hopper: check out its tag in `external/hopper`. A new setting comes by itself (`^base`'s
+  options and the JSON are read from `hopper.spec.settings`); `test_docs` then asks for its row.
+- Mermaid labels were checked with the real Mermaid 11 (npm) in a browser. `drawing.quoted` escapes what would end a
+  label or be read as HTML or a list.
+
+## Where things stand
+
+Lifted out of hopper-yard 0.10.1 with its history (2026-12-21). hopper-yard still has a copy in its `hop/`: change
+things **here first**. It goes when hopper-yard takes this as a submodule (step 7 of repositories.md).
+
+Not done: a fan-in through an unnamed folder (`#a | #movies` and `#b | #movies`), which hop can't say and the printer
+notes; paths with spaces in a folder's declaration; captures in globs (hop.md, "Hopper changes it suggested").
+
+## Conventions
+
+- Commit or push only when the owner asks. Work on a branch; open a PR into `main`. End commit messages with the
+  attribution lines the session gives.
+- Simple names a person would use, and code whose flow reads top to bottom; each part small enough to test on its
+  own. Every module's docstring says what it's responsible for.
+- Explain in plain terms. The owner knows Python and Unix well, testing less.

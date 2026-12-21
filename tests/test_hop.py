@@ -401,6 +401,36 @@ class PreprocessorTests(unittest.TestCase):
         self.assertNotIn("HOPPER_QUIET_SECONDS", again)
 
 
+class WholeWordTests(unittest.TestCase):
+    """@all and @none: a whole command in a word, which hopper takes no arguments after."""
+
+    def test_they_compile_to_hopper_s_words_and_print_back(self):
+        for word in ("all", "none"):
+            with self.subTest(word):
+                text = HEAD + f"#a = (@{word} +delete)\n$in > #a > $out\n"
+                done = compiled(text)
+                self.assertEqual(done.stack.hopper("a").process, word)
+                self.assertEqual(done.mistakes, [])
+                printed = print_hop(done.stack, compose=ComposeFile(done.text))
+                self.assertIn(f"#a = (@{word} +delete)", printed)
+                self.assertEqual(compiled(printed).text, done.text)
+
+    def test_they_take_no_arguments(self):
+        for text, where in (("#a = (@none(x))\n$in > #a\n", "5:7"), ("#a = (@all(*.pdf))\n$in > #a\n", "5:7"),
+                            ("@some = @all(*.pdf)\n#a = (@some)\n$in > #a\n", "5:9")):
+            with self.subTest(text):
+                [said] = errors(HEAD + text)
+                self.assertTrue(said.startswith(where), said)
+                self.assertIn("takes no arguments", said)
+
+    def test_glob_lines_are_move_s(self):
+        self.assertIn("runs @all, not @move", said(
+            HEAD + "#a = (@all)\n$in > #a > $out\n$x = $out(x)\n#a *.pdf > $x\n", "problem")[0])
+
+    def test_the_names_are_taken(self):
+        self.assertIn("@all", errors(HEAD + "@all = filebot:v1\n#a = (@all)\n$in > #a\n")[0])
+
+
 class SpellingTests(unittest.TestCase):
     """name is stack, environment is env, 1> is >, 1| is |."""
 

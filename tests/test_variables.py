@@ -1,9 +1,14 @@
 """variables: ${NAMES} in a compose file, as compose reads them."""
+import json
+import shutil
+import subprocess
+import tempfile
 import unittest
+from pathlib import Path
 
 from helpers import stack_text
 
-from hop.variables import Unset, fill, names, refer
+from hop.variables import Unset, fill, names, read_env, refer
 
 VALUES = {"A": "one", "EMPTY": "", "TOKEN": "hush"}
 
@@ -40,6 +45,66 @@ class ReferTests(unittest.TestCase):
             with self.subTest(text):
                 self.assertEqual(refer(text, VALUES), expected)
                 self.assertNotIn("hush", refer(text, VALUES))
+
+
+ENV_FILE = r"""# what compose makes of each kind of line, as compose says it (below)
+PLAIN=abc
+SPACED = abc
+COMMENT=1026   # my user
+HASH=a#b
+DOUBLE="a b" # c
+SINGLE='a $b #c' # c
+ROOT=/volume2
+REFERS=${ROOT}/movies
+BARE=$ROOT/movies
+IN_DOUBLE="${ROOT}/movies"
+IN_SINGLE='${ROOT}/movies'
+DEFAULT=${NOPE:-x}/y
+MISSING=${NOPE}/y
+DOLLARS=a$$b
+IN_DOUBLE_DOLLARS="a$$b"
+ESCAPED="a\"b\\c\$d"
+LINES="a\nb"
+OVER="one
+two=2"
+export EXPORTED=1
+EMPTY=
+LATER=${AFTER}
+AFTER=z
+NOT_ONE
+BACKSLASH=abc\t
+AT_THE_END=pa$
+NUMBER=pa$5x
+EQUALS=x=y=z
+"""
+
+
+class EnvFileTests(unittest.TestCase):
+    def test_each_kind_of_line(self):
+        self.assertEqual(read_env(ENV_FILE), {
+            "PLAIN": "abc", "SPACED": "abc", "COMMENT": "1026", "HASH": "a#b", "DOUBLE": "a b",
+            "SINGLE": "a $b #c", "ROOT": "/volume2", "REFERS": "/volume2/movies", "BARE": "/volume2/movies",
+            "IN_DOUBLE": "/volume2/movies", "IN_SINGLE": "${ROOT}/movies", "DEFAULT": "x/y", "MISSING": "/y",
+            "DOLLARS": "a$b", "IN_DOUBLE_DOLLARS": "a$b", "ESCAPED": 'a"b\\c$d', "LINES": "a\nb",
+            "OVER": "one\ntwo=2", "EXPORTED": "1", "EMPTY": "", "LATER": "", "AFTER": "z", "BACKSLASH": "abc\\t",
+            "AT_THE_END": "pa$", "NUMBER": "pa$5x", "EQUALS": "x=y=z"})
+
+    def test_compose_says_the_same(self):
+        if shutil.which("docker") is None:
+            self.skipTest("docker compose isn't installed")
+        folder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, folder)
+        (folder / "a.env").write_text(ENV_FILE)
+        (folder / "compose.yaml").write_text("name: x\nservices:\n  a:\n    image: b\n    env_file: a.env\n")
+        said = subprocess.run(["docker", "compose", "-f", str(folder / "compose.yaml"), "config", "--format", "json"],
+                              capture_output=True, text=True)
+        if said.returncode:
+            self.skipTest(said.stderr)
+        found = json.loads(said.stdout)["services"]["a"]["environment"]
+        self.assertEqual({name: value.replace("$$", "$") for name, value in found.items()}, read_env(ENV_FILE))
+
+    def test_what_came_before_fills_it_in_too(self):
+        self.assertEqual(read_env("B=${A}/b", {"A": "/a"}), {"B": "/a/b"})
 
 
 class NamesTests(unittest.TestCase):
