@@ -1,6 +1,5 @@
-"""Who may use whom. hop (the .hop language, and reading and writing compose files) is on its
-way to a repository of its own, so it stands on hopper's spec alone; hopper-yard stands on hop.
-"""
+"""What hop stands on: hopper's spec, yaml-edit and Python's own library. Never the rest of
+hopper, and nothing of the programs that use hop."""
 import ast
 import sys
 import unittest
@@ -36,13 +35,6 @@ class HopTests(unittest.TestCase):
             allowed = top in ("hop", "yaml_edit") or top in sys.stdlib_module_names \
                 or name.startswith("hopper.spec")
             self.assertTrue(allowed, f"{', '.join(sorted(files))} imports {name}")
-
-
-class YardTests(unittest.TestCase):
-    def test_hopper_yard_knows_hopper_by_its_spec(self):
-        for name, files in imports("hopper_yard").items():
-            if name.split(".")[0] == "hopper":
-                self.assertTrue(name.startswith("hopper.spec"), f"{', '.join(sorted(files))} imports {name}")
 
 
 if __name__ == "__main__":

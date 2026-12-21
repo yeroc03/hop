@@ -1,7 +1,7 @@
 """The printer: a stack as .hop, the compiler's other direction.
 
-The compose file stays the stack; this says it in hop, for the compose pane's
-hop tab and for `hopper-yard print`. What it prints compiles back to the
+The compose file stays the stack; this says it in hop, for hopper-yard's
+hop tab and for `hop -t hop`. What it prints compiles back to the
 same file (`tests/test_hop.py` compiles every example, prints it, and
 compiles that), apart from what hop can't say, which it names in a comment
 rather than leaving out quietly.

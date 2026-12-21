@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "hop"
+description = "A stack of hoppers, read from one form and written as another: .hop, a compose file, JSON, a graph, a diagram."
+readme = "README.md"
+requires-python = ">=3.13"          # as hopper, whose spec it stands on
+authors = [{ name = "Douglas Campbell" }]
+dynamic = ["version"]
+# hopper is needed too (external/hopper, installed first). It isn't listed: PyPI has a stranger's
+# package called hopper, which pip would install instead if this one weren't there.
+dependencies = [
+    "yaml-edit==0.2.1",             # edits YAML in place, keeping every other byte (pinned: it's young)
+]
+
+[project.urls]
+Source = "https://github.com/yeroc03/hop"
+
+[project.scripts]
+hop = "hop.cli:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "hop.__version__" }
+
+[tool.setuptools.packages.find]
+include = ["hop", "hop.*"]

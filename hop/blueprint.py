@@ -1,12 +1,11 @@
-"""hopper's rules, as hopper-yard needs them, in one place.
+"""hopper's rules, as reading and writing compose files needs them, in one place.
 
 What a hopper is comes from hopper itself, ``hopper.spec`` (the submodule in
 external/hopper): the settings that give a hopper its shape, how the process
 and postprocess settings split into commands, what each setting can be, where
-a hopper's folders are, move's rules. This module is where hopper-yard meets
+a hopper's folders are, move's rules. This module is where hop meets
 it: settings as compose writes them, which may hold a variable compose hasn't
-filled in yet, and how hopper-yard writes a value. Nothing else in hopper-yard
-knows hopper's rules.
+filled in yet, and how a value is written there.
 """
 from __future__ import annotations
 
@@ -16,8 +15,8 @@ from typing import Mapping
 from hopper.spec import contract, folders, move, settings
 from hopper.spec.contract import ContractError
 
-# The settings hopper-yard reads and writes: the seven that give a hopper its
-# shape (the contract's), the workspace among them, which hopper-yard sets for
+# The settings hop reads and writes: the seven that give a hopper its
+# shape (the contract's), the workspace among them, which hop sets for
 # a hopper fed from a chain folder.
 NAME = contract.NAME
 INPUT = contract.INPUT

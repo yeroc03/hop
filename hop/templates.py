@@ -1,4 +1,4 @@
-"""What hopper-yard writes when it makes something new: a new stack's file, and
+"""What hop writes when it makes something new: a new stack's file, and
 a new hopper's service.
 
 Both start as text in the layout of the owner's stacks (lists indented under

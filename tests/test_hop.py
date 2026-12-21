@@ -1,18 +1,13 @@
-"""The .hop compiler (hopper_yard/hop): hop.md's examples, and hopper-yard new.
+"""The .hop language (hop.language): its compiler and its printer.
 
-stacks/hop holds hop.md's examples as .hop files, each beside the compose
+stacks/hop holds the examples as .hop files, each beside the compose
 file it compiles to (written by the compiler, read through by hand). Being in
 stacks/, those files are also round-tripped and given to docker compose by
 the other tests, like every test stack.
 """
-import contextlib
 import difflib
-import io
-import os
 import random
 import re
-import shutil
-import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -20,8 +15,6 @@ from pathlib import Path
 from helpers import STACKS, stack_text
 
 from hop import blueprint, checks, edits
-from hopper_yard import docker
-from hopper_yard.cli import main
 from hop.compose import ComposeFile
 from hop.language import HopError, compile_hop, looks_like_hop
 from hop.language.printer import print_hop
@@ -33,9 +26,8 @@ from hopper import config
 from hopper.spec import contract
 
 HOP = STACKS / "hop"
-FAKE_DOCKER = Path(__file__).resolve().parent / "bin" / "docker"
 
-# The catalog of processors, as hopper-yard's would answer for short names.
+# A catalog of processors, as whoever has one (hopper-yard) would answer for short names.
 CATALOG = {name: f"http://gitea.home.lan/hopper/{name}.git"
            for name in ("filebot", "ebook", "beets", "envelope", "pdf_printer", "ffmpeg", "czkawka")}
 
@@ -80,7 +72,7 @@ class ExampleTests(unittest.TestCase):
                 self.assertEqual(done.text, hop.with_suffix(".yaml").read_text())
                 self.assertEqual(done.problems, [])
 
-    def test_hopper_yards_checks_find_nothing_wrong_with_them(self):
+    def test_the_checks_find_nothing_wrong_with_them(self):
         for hop in examples():
             with self.subTest(hop.name):
                 self.assertEqual([p.message for p in checks.check_stack(read_stack(
@@ -255,7 +247,7 @@ class ErrorTests(unittest.TestCase):
         self.assertError("stack s\n$a = $b(x)\n$b = $a(y)\n#h = (@move)\n$a > #h\n", "bound from itself")
         self.assertEqual(len(errors("stack s\n$a = $b(x)\n$b = $a(y)\n#h = (@move)\n$a > #h\n")), 1)
         self.assertError(HEAD + "@f = nothing\n#a = (@f)\n$in > #a\n",
-                         "5:6: nothing: the catalog of processors (hopper-yard's PROCESSORS) has no nothing")
+                         "5:6: nothing: the catalog of processors has no nothing")
         # With no catalog, a short name isn't checked: it's written through ${PROCESSORS}.
         stack = compile_hop(HEAD + "@f = nothing\n#a = (@f)\n$in > #a\n").stack
         self.assertEqual(stack.hopper("a").process, "${PROCESSORS}/nothing.git")
@@ -459,7 +451,7 @@ class ProblemTests(unittest.TestCase):
         self.assertTrue(any("$dated has fields ({mtime:%Y}/{name}), which only @move fills" in f for f in found))
         self.assertTrue(any("#a runs @f, not @move: glob lines are move's rules" in f for f in found))
 
-    def test_hopper_yards_problems_are_cited_in_hops_words(self):
+    def test_the_checks_problems_are_cited_in_hops_words(self):
         text = HEAD + "$y = /volume2/y\n$yo = $y(o)\n#a = (@move)\n#b = (@move)\n$in > #a | #b > $yo\n"
         self.assertEqual(said(text, "problem"),
                          ["9: b's folders span shares (x, y): files move by rename, which can't cross shares"])
@@ -674,98 +666,12 @@ class AsidePipeTests(unittest.TestCase):
         self.assertTrue(any("sets files aside inside .hopperstack" in p.message for p in checks.check_stack(stack)))
 
 
-class CommandTests(unittest.TestCase):
-    """hopper-yard new FILE.hop."""
-
-    def setUp(self):
-        self.folder = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, self.folder)
-        shutil.copy(HOP / "stack.env", self.folder)
-        (self.folder / "little.hop").write_text("stack little\n<PROCESSORS> = https://github.com/yeroc03\n"
-                                                "@f = f:v1\n$r = /volume2/r\n$in = $r(_in)\n"
-                                                "#a = (@f)\n$in > #a\n")
-
-    def new(self, *arguments):
-        out, err = io.StringIO(), io.StringIO()
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            status = main(["new", *arguments])
-        return status, out.getvalue(), err.getvalue()
-
-    def test_it_writes_the_file_beside_and_commits_both(self):
-        if shutil.which("git") is None:
-            self.skipTest("git isn't installed")
-        subprocess.run(["git", "init", "-q", str(self.folder)], check=True)
-        status, out, err = self.new(str(self.folder / "little.hop"))
-        self.assertEqual(status, 0, err)
-        self.assertIn("wrote", out)
-        self.assertTrue((self.folder / "little.yaml").read_text().startswith("# written by hopper-yard from little.hop"))
-        committed = subprocess.run(["git", "-C", str(self.folder), "show", "--name-only", "--format=%s", "HEAD"],
-                                   capture_output=True, text=True).stdout.split()
-        self.assertEqual(committed[:6], ["little:", "a", "new", "stack,", "from", "little.hop"])
-        self.assertEqual(sorted(committed[6:]), ["little.hop", "little.yaml"])
-
-    def test_it_refuses_a_file_thats_there_and_print_touches_nothing(self):
-        self.new(str(self.folder / "little.hop"))
-        before = (self.folder / "little.yaml").read_text()
-        status, out, err = self.new(str(self.folder / "little.hop"))
-        self.assertEqual(status, 2)
-        self.assertIn("little.yaml is there already", err)
-        status, out, err = self.new("--print", str(self.folder / "little.hop"))
-        self.assertEqual((status, out), (0, before))
-
-    def test_registry_names_the_images(self):
-        status, out, err = self.new("--print", "--registry", "gitea.home.lan/hopper/", str(self.folder / "little.hop"))
-        self.assertEqual(status, 0, err)
-        self.assertIn("image: gitea.home.lan/hopper/hopper:latest\n", out)
-        self.assertIn("image: gitea.home.lan/hopper/hopper-web:latest\n", out)
-        self.addCleanup(os.environ.pop, "HOPPER_YARD_REGISTRY", None)
-        os.environ["HOPPER_YARD_REGISTRY"] = "gitea.home.lan/hopper"     # as compose.yaml sets it
-        status, again, err = self.new("--print", str(self.folder / "little.hop"))
-        self.assertEqual(again, out)
-
-    def test_errors_say_where_and_write_nothing(self):
-        (self.folder / "bad.hop").write_text("stack bad\n$in > #nope\n")
-        status, out, err = self.new(str(self.folder / "bad.hop"))
-        self.assertEqual(status, 2)
-        self.assertIn("bad.hop:2:7: error: #nope is never declared", err)
-        self.assertFalse((self.folder / "bad.yaml").exists())
-
-    def test_problems_are_written_and_not_deployed(self):
-        (self.folder / "two.hop").write_text("stack two\n$r = /volume2/r\n$in = $r(_in)\n"
-                                             "#a = (@move)\n#b = (@move)\n$in > #a\n$in > #b\n")
-        status, out, err = self.new("--deploy", str(self.folder / "two.hop"))
-        self.assertEqual(status, 1)
-        self.assertIn("two.hop:6: problem: a and b all watch $in", err)
-        self.assertIn("not deployed: Deploy refuses a stack with problems", err)
-        self.assertTrue((self.folder / "two.yaml").exists())
-
-    def test_deploy_runs_the_file_just_written(self):
-        """Through the stand-in docker (tests/bin/docker), with a share that's there."""
-        if shutil.which("docker") is None:
-            self.skipTest("docker compose isn't installed")
-        share = self.folder / "share"
-        (share / "_in").mkdir(parents=True)
-        (self.folder / "stack.env").write_text(f"PUID=1026\nPGID=100\nSHARE={share}\n")
-        (self.folder / "little.hop").write_text("stack little\n<SHARE>\n$r = <SHARE>\n$in = $r(_in)\n"
-                                                "#a = (@move)\n$in > #a\n")
-        environment = {"FAKE_DOCKER_WORLD": str(self.folder / "world.json"), "REAL_DOCKER": shutil.which("docker")}
-        for name, value in environment.items():
-            self.addCleanup(os.environ.pop, name, None)
-            os.environ[name] = value
-        self.addCleanup(setattr, docker, "DOCKER", docker.DOCKER)
-        docker.DOCKER = str(FAKE_DOCKER)
-        status, out, err = self.new("--deploy", "--hoppers", str(self.folder / "hoppers"),
-                                    str(self.folder / "little.hop"))
-        self.assertEqual(status, 0, err)
-        self.assertIn("deploy: deployed: created a, web-ui", out)
-
-
 class WrittenFilesTests(unittest.TestCase):
 
     def test_the_files_name_their_source_on_their_first_line(self):
         for hop in examples():
             first = hop.with_suffix(".yaml").read_text().splitlines()[0]
-            self.assertTrue(re.fullmatch(rf"# written by hopper-yard from {re.escape(hop.name)}: .*", first), first)
+            self.assertTrue(re.fullmatch(rf"# written by hop from {re.escape(hop.name)}: .*", first), first)
 
 
 class MountsFollowTests(unittest.TestCase):

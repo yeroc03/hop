@@ -183,7 +183,7 @@ class Builder:
                     edits.fan_out(self.stack, plan.name, pipe.taker)
         except EditError as error:
             line = (plan.aside_pipe or plan.pipes[0]).line
-            raise self.fail(f"hopper-yard can't join #{plan.name} to what it feeds: {error}", line) from None
+            raise self.fail(f"can't join #{plan.name} to what it feeds: {error}", line) from None
 
     # -- phase 4: move's rules ------------------------------------------------------------------
 

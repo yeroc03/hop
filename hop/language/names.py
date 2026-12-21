@@ -23,7 +23,7 @@ A short name is written through its organization's stack variable: a
 processor's ${PROCESSORS}/filebot.git@v1, a postprocessor's
 ${POSTPROCESSORS}/print.git@v1. The file may declare either (with a default,
 or required); undeclared, it's taken as written, its value from the env file.
-With hopper-yard's catalog of processors at hand (find_processor), a
+With a catalog of processors at hand (find_processor), a
 processor's short name must be in it. What comes out is each one's source, the
 first word of its command in hopper's settings.
 """
@@ -319,7 +319,7 @@ class Resolver:
         repository, tag = short["name"], short["tag"]
         if blueprint.PROCESSORS not in self.declared["variable"] and self.find_processor is not None \
                 and not self.find_processor(repository):
-            raise error_at(f"{text}: the catalog of processors (hopper-yard's {blueprint.PROCESSORS}) has "
+            raise error_at(f"{text}: the catalog of processors has "
                            f"no {repository}; check its name, or give its full address", value)
         address = self.in_organization(blueprint.PROCESSORS, repository, tag)
         return Processor(name, "repo", address, tag is not None, line=value.line)

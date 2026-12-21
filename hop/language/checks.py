@@ -1,6 +1,6 @@
 """Stage 6: the checks, cited by .hop line.
 
-hopper-yard's own checks (checks.check_stack) run as they are, on a resolved
+A stack's checks (checks.check_stack) run as they are, on a resolved
 copy of the stack: every ${NAME} filled in from the env files, as compose will
 fill them, so a share spelled two ways (${BOOKS:-/volume2/books} and
 /volume2/books) is one share. Their messages are then put in .hop's words: a
