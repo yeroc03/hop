@@ -58,6 +58,7 @@ class Env:
 
     @classmethod
     def of_file(cls, path: Path) -> Env:
+        """One file for all of them."""
         return cls(instead=read_values([path]))
 
     def gives(self, wanted: list[str]) -> dict[str, str]:
@@ -65,6 +66,10 @@ class Env:
         if self.instead is not None:
             return dict(self.instead) if wanted else {}
         return {name: value for file in wanted for name, value in self.files.get(file, {}).items()}
+
+    def all(self) -> dict[str, str]:
+        """Everything in them, for what's only drawn or checked."""
+        return self.fills([name for name in self.files if name != DOT_ENV])
 
     def fills(self, wanted: list[str]) -> dict[str, str]:
         """What compose fills ${NAMES} in with, for a service reading these."""
@@ -178,8 +183,8 @@ def _unsaid_variables(compose: ComposeFile, services: list[str], env: Env) -> li
         for name in env.gives(files):
             if name not in used and name not in said and name not in KNOWN and not name.startswith("HOPPER_"):
                 found.setdefault(files[0], []).append(name)
-    return [f"{file} gives the hoppers {', '.join(dict.fromkeys(more))} too, which isn't in the JSON: it says to "
-            "read that file (docker.env_file)" for file, more in found.items()]
+    return [f"the JSON leaves {', '.join(dict.fromkeys(more))} to {file}, which it names (docker.env_file)"
+            for file, more in found.items()]
 
 
 # -- to compose ----------------------------------------------------------------------------------

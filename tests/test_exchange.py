@@ -81,8 +81,7 @@ class FromComposeTests(unittest.TestCase):
         self.assertEqual(hopper["environment"], {"PUID": "1026", "TZ": "Europe/Rome",
                                                  "APPRISE_URLS": "${APPRISE_URLS}",
                                                  "HOPPER_GIT_TOKEN": "${HOPPER_GIT_TOKEN}"})
-        self.assertEqual(notes, ["stack.env gives the hoppers LICENSE too, which isn't in the JSON: it says to "
-                                 "read that file (docker.env_file)"])                               # not LAB
+        self.assertEqual(notes, ["the JSON leaves LICENSE to stack.env, which it names (docker.env_file)"])
 
     def test_a_variable_named_in_the_file_stays_a_name(self):
         env = Env({".env": {"KEY": "hush"}})
@@ -141,7 +140,7 @@ class ToComposeTests(unittest.TestCase):
                 written = to_compose(first)
                 again, notes = from_compose(ComposeFile(written), env)
                 self.assertEqual(self.as_said(again, first), self.as_said(first, first))
-                self.assertEqual([note for note in notes if "too, which" not in note], [])
+                self.assertEqual([note for note in notes if "the JSON leaves" not in note], [])
 
     def as_said(self, found, first):
         """The JSON, without what the first left to whoever starts it: an image, a data folder,

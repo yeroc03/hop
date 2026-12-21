@@ -71,9 +71,11 @@ def looks_like_hop(text: str) -> bool:
 
 def compile_hop(text: str, file: str = "stack.hop", folder: Path | None = None,
                 find_processor: Callable[[str], str | None] | None = None,
-                setup: Setup = DEFAULT_SETUP, onto: str | None = None) -> Compiled:
+                setup: Setup = DEFAULT_SETUP, onto: str | None = None,
+                env_file: Path | None = None) -> Compiled:
     """Compile a .hop file's text. folder is where it sits (the stacks folder),
-    for its env file; without one, the env file isn't read. find_processor says
+    for its env file; without one, the env file isn't read. env_file is read
+    instead of the one the .hop names. find_processor says
     whether a catalog of processors has a name (None: there's no catalog).
 
     onto is a compose file to write the stack into, in place (the hop tab's
@@ -87,7 +89,10 @@ def compile_hop(text: str, file: str = "stack.hop", folder: Path | None = None,
 
     mistakes: list[Mistake] = []
     values: dict[str, str] = {}
-    if folder is not None:
+    if env_file is not None:
+        values = read_values([Path(env_file)])
+        required_values(names, values, str(env_file))
+    elif folder is not None:
         env_path = Path(folder) / setup.env_file
         values = read_values([Path(folder) / ".env", env_path])
         if not env_path.is_file():
