@@ -47,7 +47,7 @@ class EnvironmentTests(unittest.TestCase):
         compose.set_variable("filter", "HOPPER_PROCESS", "copy")
         compose.set_variable("filter", "HOPPER_POSTPROCESS", None)
         removed, added = changed_lines(text, compose.text())
-        self.assertEqual(removed, ["      - HOPPER_OUTPUT=.hopperyard/awkward/pass/filter",
+        self.assertEqual(removed, ["      - HOPPER_OUTPUT=.hopperstack/awkward/movies",
                                    '      - HOPPER_POSTPROCESS=cleanup "*.nfo"; delete'])
         self.assertEqual(added, ["      - HOPPER_OUTPUT=/volume2/movies/out",
                                  "      - HOPPER_PROCESS=copy"])

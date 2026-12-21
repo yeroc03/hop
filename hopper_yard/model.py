@@ -10,10 +10,10 @@ A Stack's folders aren't stored: Stack.folders() works them out from the
 hoppers every time it's asked, so the folders on the board can never drift
 from the hoppers' settings.
 
-Each share has two hidden folders that matter here. .hopper is hopper's own:
-each hopper's workspace (.hopper/<name>). .hopperyard is hopper-yard's: the
-chain folders between hoppers, one namespace per stack
-(.hopperyard/<stack>/...). A stack of single hoppers never needs it.
+Each share has two hidden folders that matter here. .hopper holds each hopper's
+workspace (.hopper/<name>). .hopperstack holds the chain folders between
+hoppers, by stack: one for each hopper fed, named after it
+(.hopperstack/<stack>/<hopper>). A stack of single hoppers never needs it.
 """
 from __future__ import annotations
 
@@ -21,14 +21,14 @@ import re
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 
-from hopper.spec import contract
+from hopper.spec import contract, folders
 from hopper.spec.contract import ContractError
 from hopper.spec.graph import Graph, Node
 
 from . import blueprint
 
-YARD_FOLDER = ".hopperyard"     # in each share: the chain folders between hoppers, by stack
-ASIDE = "aside"                 # .hopperyard/<stack>/aside/<watcher>: one hopper's leftovers, another's input
+STACK_FOLDER = folders.STACK_FOLDER     # in each share: the chain folders between hoppers, by stack
+OLD_FOLDER = ".hopperyard"              # where they were before hopper-yard 0.10 (pass/, into/, aside/)
 
 
 @dataclass
@@ -238,17 +238,25 @@ class Folder:
 
     @property
     def is_chain_folder(self) -> bool:
-        """A folder between hoppers, made and named by hopper-yard (under .hopperyard)."""
-        return YARD_FOLDER in self.path.parts
+        """A folder between hoppers, which nobody has to name (under .hopperstack)."""
+        return STACK_FOLDER in self.path.parts
+
+    @property
+    def is_old_chain_folder(self) -> bool:
+        """One from before hopper-yard 0.10, in .hopperyard: connecting its hoppers again
+        moves it."""
+        return OLD_FOLDER in self.path.parts
 
     @property
     def stack(self) -> str | None:
-        """The stack whose namespace a chain folder is in (.hopperyard/<stack>/...)."""
-        parts = self.path.parts
-        if YARD_FOLDER not in parts:
-            return None
-        after = parts.index(YARD_FOLDER) + 1
-        return parts[after] if after < len(parts) else None
+        """The stack a chain folder is one of (.hopperstack/<stack>/...)."""
+        return (folders.chain(str(self.path)) or (None, None))[0]
+
+    @property
+    def taker(self) -> str | None:
+        """The hopper a chain folder feeds, by its name; None for the stack's own folder,
+        a splitter's output, which holds them all."""
+        return (folders.chain(str(self.path)) or (None, None))[1]
 
     @property
     def role(self) -> str:
@@ -263,17 +271,6 @@ class Folder:
         if filled:
             return "sink"
         return "orphan"
-
-
-def is_aside_pipe(path: PurePosixPath) -> bool:
-    """A chain folder one hopper sets aside into and another watches
-    (.hopperyard/<stack>/aside/<watcher>, .hop's 2|): the one case of setting
-    aside into the yard."""
-    parts = path.parts
-    if YARD_FOLDER not in parts:
-        return False
-    after = parts[parts.index(YARD_FOLDER) + 1:]
-    return len(after) == 3 and after[1] == ASIDE
 
 
 @dataclass

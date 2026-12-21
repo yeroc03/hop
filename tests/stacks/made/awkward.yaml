@@ -15,7 +15,7 @@ services:
     environment:          # list form, as compose also allows
       - HOPPER_NAME=filter
       - "HOPPER_INPUT=${MOVIES}/_download"
-      - HOPPER_OUTPUT=.hopperyard/awkward/pass/filter
+      - HOPPER_OUTPUT=.hopperstack/awkward/movies
       - HOPPER_POSTPROCESS=cleanup "*.nfo"; delete
     volumes:
       - type: bind
@@ -28,7 +28,7 @@ services:
     environment:
       <<: *common
       HOPPER_NAME: movies
-      HOPPER_INPUT: ${MOVIES}/.hopperyard/awkward/pass/filter
+      HOPPER_INPUT: ${MOVIES}/.hopperstack/awkward/movies
       HOPPER_WORKSPACE: ${MOVIES}/.hopper/movies
       HOPPER_UNPROCESSED: ${MOVIES}/_unsorted
       HOPPER_PROCESS: >-

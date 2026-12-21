@@ -13,7 +13,7 @@ from hopper_yard.edits import EditError
 from hopper_yard.translate import read_stack, write_stack
 
 MOVIES = "/volume2/movies"
-PASS = f"{MOVIES}/.hopperyard/films/pass"     # movies_stack is called films
+PIPES = f"{MOVIES}/.hopperstack/films"         # movies_stack is called films
 
 
 def problems(stack):
@@ -116,7 +116,7 @@ class AddHopperTests(unittest.TestCase):
         stack = read_stack(stack_text("made/chain.yaml"))
         edits.remove_hopper(stack, "encode")
         self.assertEqual(len(problems(stack)), 1)
-        self.assertIn("movies watches /volume2/movies/.hopperyard/chain/pass/encode, which nothing fills", problems(stack)[0])
+        self.assertIn("movies watches /volume2/movies/.hopperstack/chain/movies, which nothing fills", problems(stack)[0])
 
 
 class ConnectTests(unittest.TestCase):
@@ -125,8 +125,8 @@ class ConnectTests(unittest.TestCase):
         stack = movies_stack()
         edits.connect(stack, "filter", "movies")
         filter, movies = stack.hopper("filter"), stack.hopper("movies")
-        self.assertEqual((filter.output, movies.input), (f"{PASS}/filter", f"{PASS}/filter"))
-        self.assertEqual(movies.unprocessed, f"{MOVIES}/_unprocessed")    # outside .hopperyard
+        self.assertEqual((filter.output, movies.input), (f"{PIPES}/movies", f"{PIPES}/movies"))
+        self.assertEqual(movies.unprocessed, f"{MOVIES}/_unprocessed")    # outside .hopperstack
         self.assertEqual(movies.workspace, f"{MOVIES}/.hopper/movies")    # in hopper's own .hopper
         self.assertEqual(problems(stack), [])
         self.assertIsNone(compose_problem(write_stack(stack), STACKS / "nas"))
@@ -137,7 +137,7 @@ class ConnectTests(unittest.TestCase):
         edits.add_hopper(stack, "filter", MOVIES, process="move *.mkv *.mp4")
         edits.insert_before(stack, "filter", "movies")
         filter, movies = stack.hopper("filter"), stack.hopper("movies")
-        chain = f"{MOVIES}/.hopperyard/media/pass/filter"
+        chain = f"{MOVIES}/.hopperstack/media/movies"
         self.assertEqual((filter.input, filter.output), (f"{MOVIES}/_download", chain))
         self.assertEqual((movies.input, movies.unprocessed), (chain, f"{MOVIES}/_unsorted"))
         self.assertEqual(movies.workspace, f"{MOVIES}/.hopper/movies")
@@ -148,7 +148,7 @@ class ConnectTests(unittest.TestCase):
                                    "      HOPPER_UNPROCESSED: _unsorted",
                                    "      HOPPER_POSTPROCESS: >-",
                                    "        ${POSTPROCESSORS}/jellyfin.git"])
-        self.assertIn("      HOPPER_INPUT: /volume2/movies/.hopperyard/media/pass/filter", added)
+        self.assertIn("      HOPPER_INPUT: /volume2/movies/.hopperstack/media/movies", added)
         self.assertIn("      HOPPER_WORKSPACE: /volume2/movies/.hopper/movies", added)
         # movies now takes from the yard: it deletes what it takes, its steps one a line
         self.assertEqual(movies.postprocess, "cleanup;\nnotify;\n${POSTPROCESSORS}/jellyfin.git;\ndelete")
@@ -157,20 +157,50 @@ class ConnectTests(unittest.TestCase):
     def test_fan_out(self):
         stack = movies_stack()
         edits.add_hopper(stack, "shorts", MOVIES, output=f"{MOVIES}/shorts")
-        edits.connect(stack, "filter", "movies", branch="long")
-        edits.connect(stack, "filter", "shorts", branch="short")
-        self.assertEqual(stack.hopper("filter").output, f"{PASS}/filter")
-        self.assertEqual(stack.hopper("movies").input, f"{PASS}/filter/long")
-        self.assertEqual(stack.hopper("shorts").input, f"{PASS}/filter/short")
+        edits.fan_out(stack, "filter", "movies")
+        edits.fan_out(stack, "filter", "shorts")
+        self.assertEqual(stack.hopper("filter").output, PIPES)             # the stack's own folder, holding both
+        self.assertEqual(stack.hopper("movies").input, f"{PIPES}/movies")
+        self.assertEqual(stack.hopper("shorts").input, f"{PIPES}/shorts")
         self.assertTrue(stack.folders()[stack.hopper("filter").output_folder].fans_out)
-        # filter's move *.mkv places files where they arrived, outside the branches
-        self.assertEqual(problems(stack), [
-            "filter moves *.mkv to where they arrived, outside its branches (long, short), "
-            "where no hopper takes them",
-            "filter has no move rule into its branch long, so nothing reaches it",
-            "filter has no move rule into its branch short, so nothing reaches it"])
-        edits.change_hopper(stack, "filter", {"process": "move *.mkv long/{name} *.mp4 short/{name}"})
+        edits.change_hopper(stack, "filter", {"process": "move *.mkv movies/{name} *.mp4 shorts/{name}"})
         self.assertEqual(problems(stack), [])
+        # a rule that places files outside the branches, and a hopper no rule reaches
+        edits.change_hopper(stack, "filter", {"process": "move *.mkv long/{name} *.mp4 shorts/{name}"})
+        self.assertEqual(problems(stack), [
+            f"movies watches {PIPES}/movies, which nothing fills any more: connect it to the hopper that "
+            "should feed it, or give filter a move rule into movies",
+            "filter moves *.mkv to long/{name}, outside its branches (movies, shorts), "
+            "where no hopper takes them"])
+
+    def test_a_splitter_and_a_plain_chain_in_one_stack(self):
+        """Their folders are side by side, all inside the splitter's output: it feeds only its own."""
+        stack = movies_stack()
+        for name in ("shorts", "encode", "library"):
+            edits.add_hopper(stack, name, MOVIES, output=f"{MOVIES}/{name}")
+        edits.change_hopper(stack, "encode", {"input": f"{MOVIES}/_encode"})
+        edits.fan_out(stack, "filter", "movies")
+        edits.fan_out(stack, "filter", "shorts")
+        edits.connect(stack, "encode", "library")
+        edits.change_hopper(stack, "filter", {"process": "move *.mkv movies/{name} *.mp4 shorts/{name}"})
+        self.assertEqual(problems(stack), [])
+        self.assertEqual(sorted((e.feeder, e.taker) for e in stack.graph().edges),
+                         [("encode", "library"), ("filter", "movies"), ("filter", "shorts")])
+        # connecting again changes nothing, and the splitter's name can't be taken for a feeder of library
+        before = [h.settings() for h in stack.hoppers]
+        edits.connect(stack, "encode", "library")
+        self.assertEqual([h.settings() for h in stack.hoppers], before)
+        text = write_stack(stack)
+        self.assertIsNone(compose_problem(text, STACKS / "nas"))
+
+    def test_a_branch_takes_a_second_feeder(self):
+        stack = movies_stack()
+        edits.fan_out(stack, "filter", "movies")
+        edits.add_hopper(stack, "camera", MOVIES, input=f"{MOVIES}/_camera")
+        edits.connect(stack, "camera", "movies")
+        self.assertEqual(stack.hopper("camera").output, f"{PIPES}/movies")
+        self.assertEqual((stack.hopper("filter").output, stack.hopper("movies").input), (PIPES, f"{PIPES}/movies"))
+        self.assertEqual(stack.folders()[stack.hopper("movies").input_folder].filled_by, ["camera", "filter"])
 
     def test_fan_out_by_choose(self):
         # move's {choose:N} spreads releases over N branches: enc{choose:3} is enc0, enc1, enc2
@@ -178,7 +208,7 @@ class ConnectTests(unittest.TestCase):
         edits.remove_hopper(stack, "movies")
         for n in range(3):
             edits.add_hopper(stack, f"enc{n}", MOVIES, output=f"{MOVIES}/encoded")
-            edits.connect(stack, "filter", f"enc{n}", branch=f"enc{n}")
+            edits.fan_out(stack, "filter", f"enc{n}")
         edits.change_hopper(stack, "filter", {"process": "move *.mkv enc{choose:3}/{parent}/{name}"})
         self.assertEqual(problems(stack), [])
         edits.change_hopper(stack, "filter", {"process": "move *.mkv enc{choose:4}/{parent}/{name}"})
@@ -186,20 +216,32 @@ class ConnectTests(unittest.TestCase):
             "filter's enc{choose:4} chooses enc3, which no hopper takes from (enc0, enc1, enc2): "
             "add one, or choose from fewer"])
         edits.change_hopper(stack, "filter", {"process": "move *.mkv enc{choose:2}/{parent}/{name}"})
-        self.assertEqual(problems(stack), ["filter has no move rule into its branch enc2, so nothing reaches it"])
+        self.assertEqual(problems(stack), [
+            f"enc2 watches {PIPES}/enc2, which nothing fills any more: connect it to the hopper that should "
+            "feed it, or give filter a move rule into enc2"])
 
     def test_fan_out_from_a_hopper_already_feeding_one(self):
         stack = movies_stack()
         edits.add_hopper(stack, "shorts", MOVIES)
         edits.connect(stack, "filter", "movies")
-        with self.assertRaises(EditError):              # movies watches all of filter's output
-            edits.connect(stack, "filter", "shorts", branch="short")
-        with self.assertRaises(EditError):              # and a second series connection would take it away
+        with self.assertRaises(EditError):              # a second series connection would take it away
             edits.connect(stack, "filter", "shorts")
-        edits.connect(stack, "filter", "movies", branch="long")     # movies to a branch first
-        edits.connect(stack, "filter", "shorts", branch="short")
-        edits.change_hopper(stack, "filter", {"process": "move *.mkv long/{name} *.mp4 short/{name}"})
+        edits.fan_out(stack, "filter", "shorts")        # both on a branch: movies' folder is where it was
+        self.assertEqual(stack.hopper("movies").input, f"{PIPES}/movies")
+        edits.change_hopper(stack, "filter", {"process": "move *.mkv movies/{name} *.mp4 shorts/{name}"})
         self.assertEqual(problems(stack), [])
+
+    def test_fan_out_from_a_hopper_filling_a_folder_someone_named(self):
+        stack = movies_stack()
+        edits.add_hopper(stack, "shorts", MOVIES)
+        for name, port in (("filter", "output"), ("movies", "input")):
+            edits.change_hopper(stack, name, {port: f"{MOVIES}/_staged"})
+        edits.add_hopper(stack, "camera", MOVIES, input=f"{MOVIES}/_camera", output=f"{MOVIES}/_staged")
+        with self.assertRaisesRegex(EditError, "camera fills /volume2/movies/_staged too"):
+            edits.fan_out(stack, "filter", "shorts")    # movies would leave camera's files behind
+        edits.remove_hopper(stack, "camera")
+        edits.fan_out(stack, "filter", "shorts")
+        self.assertEqual((stack.hopper("filter").output, stack.hopper("movies").input), (PIPES, f"{PIPES}/movies"))
 
     def test_fan_out_in_one_step(self):
         # What dragging a second line from a hopper's output does: everyone it
@@ -208,12 +250,12 @@ class ConnectTests(unittest.TestCase):
         edits.add_hopper(stack, "shorts", MOVIES)
         edits.connect(stack, "filter", "movies")
         edits.fan_out(stack, "filter", "shorts")
-        self.assertEqual(stack.hopper("movies").input, f"{PASS}/filter/movies")
-        self.assertEqual(stack.hopper("shorts").input, f"{PASS}/filter/shorts")
+        self.assertEqual(stack.hopper("movies").input, f"{PIPES}/movies")
+        self.assertEqual(stack.hopper("shorts").input, f"{PIPES}/shorts")
         edits.add_hopper(stack, "trailers", MOVIES)
         edits.fan_out(stack, "filter", "trailers")                    # a third branch
-        self.assertEqual(stack.hopper("trailers").input, f"{PASS}/filter/trailers")
-        self.assertEqual(stack.hopper("movies").input, f"{PASS}/filter/movies")
+        self.assertEqual(stack.hopper("trailers").input, f"{PIPES}/trailers")
+        self.assertEqual(stack.hopper("movies").input, f"{PIPES}/movies")
         # filter's own move kept its *.mkv (as they arrived: last) and gained a
         # rule into each branch, globs left to type
         self.assertEqual(stack.hopper("filter").process,
@@ -227,7 +269,7 @@ class ConnectTests(unittest.TestCase):
     def test_fan_out_from_a_hopper_feeding_none(self):
         stack = movies_stack()
         edits.fan_out(stack, "filter", "movies")
-        self.assertEqual(stack.hopper("movies").input, f"{PASS}/filter/movies")
+        self.assertEqual(stack.hopper("movies").input, f"{PIPES}/movies")
 
     def test_fan_out_gives_a_splitter_with_no_processor_move_rules_into_its_branches(self):
         stack = edits.new_stack("films", "films.yaml")
@@ -236,7 +278,7 @@ class ConnectTests(unittest.TestCase):
         edits.add_hopper(stack, "shorts", MOVIES, output=f"{MOVIES}/shorts")
         edits.connect(stack, "split", "movies")
         said = edits.fan_out(stack, "split", "shorts")
-        self.assertEqual(said, "shorts deletes what it takes from split/shorts; "
+        self.assertEqual(said, "shorts deletes what it takes; "
                                "give split move rules into movies, shorts")
         self.assertEqual(stack.hopper("split").process, 'move\n"" movies/{name}\n"" shorts/{name}')
         text = write_stack(stack)
@@ -252,15 +294,32 @@ class ConnectTests(unittest.TestCase):
         edits.fan_out(stack, "filter", "movies")
         self.assertEqual(stack.hopper("filter").process, 'move\n"" movies/{name}')
 
-    def test_fan_out_leaves_a_processor_alone(self):
-        # A processor may name files itself: you have a plan for it.
+    def test_only_move_fans_out_into_the_stack_s_own_folder(self):
+        """It holds every pipe of the stack, so what's put in it has to be known: move's rules say.
+        Another processor writes into folders you name."""
         stack = movies_stack()
         edits.change_hopper(stack, "filter", {"process": "http://gitea/hopper/sorter.git --sort"})
         edits.add_hopper(stack, "shorts", MOVIES)
         edits.connect(stack, "filter", "movies")
-        self.assertEqual(edits.fan_out(stack, "filter", "shorts"),
-                         "shorts deletes what it takes from filter/shorts")       # no move rules
-        self.assertEqual(stack.hopper("filter").process, "http://gitea/hopper/sorter.git --sort")
+        before = [h.settings() for h in stack.hoppers]
+        with self.assertRaisesRegex(EditError, "filter runs sorter, which decides itself where files go"):
+            edits.fan_out(stack, "filter", "shorts")
+        self.assertEqual([h.settings() for h in stack.hoppers], before)
+        # with folders you name, it can
+        edits.change_hopper(stack, "filter", {"output": f"{MOVIES}/_split"})
+        for name in ("movies", "shorts"):
+            edits.change_hopper(stack, name, {"input": f"{MOVIES}/_split/{name}"})
+        self.assertEqual(problems(stack), [])
+        self.assertEqual([e.taker for e in stack.graph().fed_by("filter")], ["movies", "shorts"])
+        edits.change_hopper(stack, "filter", {"output": PIPES})
+        self.assertIn("filter runs sorter, which decides itself where files go, and its output holds every "
+                      "folder between the stack's hoppers: give it a folder of its own", " ".join(problems(stack)))
+
+    def test_fan_out_from_all(self):
+        stack = movies_stack()
+        edits.change_hopper(stack, "filter", {"process": "all"})
+        edits.fan_out(stack, "filter", "movies")
+        self.assertEqual(stack.hopper("filter").process, 'move\n"" movies/{name}\n*')
 
     def test_fan_out_keeps_a_catch_all_last_and_rules_already_there(self):
         stack = movies_stack()
@@ -290,7 +349,7 @@ class ConnectTests(unittest.TestCase):
         stack = movies_stack()
         edits.connect(stack, "filter", "movies")
         edits.change_hopper(stack, "filter", {"output": f"{MOVIES}/elsewhere"})
-        self.assertEqual(stack.hopper("movies").input, f"{PASS}/filter")    # untouched
+        self.assertEqual(stack.hopper("movies").input, f"{PIPES}/movies")    # untouched
         self.assertTrue(any("broken" in message or "nothing fills" in message for message in problems(stack)),
                         problems(stack))
 
@@ -299,7 +358,7 @@ class ConnectTests(unittest.TestCase):
         edits.add_hopper(stack, "encode", MOVIES, input=f"{MOVIES}/_encode")
         edits.connect(stack, "filter", "movies")
         edits.connect(stack, "encode", "movies")
-        into = f"{MOVIES}/.hopperyard/films/into/movies"
+        into = f"{PIPES}/movies"                                             # where it was already
         self.assertEqual([stack.hopper(n).output for n in ("filter", "encode")], [into, into])
         self.assertEqual(stack.hopper("movies").input, into)
         self.assertEqual(problems(stack), [])
@@ -337,12 +396,63 @@ class ConnectTests(unittest.TestCase):
             edits.connect(stack, "movies", "movies")
         with self.assertRaises(EditError):              # tv doesn't mount the movies share
             edits.connect(stack, "movies", "tv")
-        fanout = read_stack(stack_text("made/fanout.yaml"))
-        edits.add_hopper(fanout, "more", "/volume2/books", input="/volume2/books/_more")
-        with self.assertRaises(EditError):              # a branch takes no second feeder
-            edits.connect(fanout, "more", "ebooks")
-        with self.assertRaises(EditError):
-            edits.connect(fanout, "split", "more", branch="a/b")
+
+    def test_inserting_in_front_of_a_hopper_fed_by_others(self):
+        """Its folder has its name, so what fed it now feeds the newcomer's."""
+        stack = read_stack(stack_text("made/fanin.yaml"))              # filter, encode -> movies
+        edits.add_hopper(stack, "check", MOVIES, process="move *.mkv")
+        edits.insert_before(stack, "check", "movies")
+        where = f"{MOVIES}/.hopperstack/fanin"
+        fed = {h.name: (str(h.input_folder), str(h.output_folder)) for h in stack.hoppers}
+        self.assertEqual({name for name, (_i, o) in fed.items() if o == f"{where}/check"}, {"filter", "encode"})
+        self.assertEqual(fed["check"], (f"{where}/check", f"{where}/movies"))
+        self.assertEqual(stack.hopper("check").postprocess, "delete")
+        self.assertEqual(problems(stack), [])
+
+    def test_inserting_in_front_of_a_splitter_s_taker(self):
+        stack = read_stack(stack_text("made/fanout.yaml"))
+        edits.add_hopper(stack, "tidy", "/volume2/books", process="move *.epub")
+        edits.insert_before(stack, "tidy", "ebooks")
+        self.assertIn("tidy/{name}", stack.hopper("split").process)
+        self.assertNotIn("ebooks/{name}", stack.hopper("split").process)
+        self.assertEqual(sorted((e.feeder, e.taker) for e in stack.graph().edges),
+                         [("split", "audiobooks"), ("split", "tidy"), ("tidy", "ebooks")])
+        self.assertEqual(problems(stack), [])
+
+    def test_a_file_from_before_hopperstack(self):
+        """.hopperyard/STACK/pass/FEEDER was the folder between two hoppers: it's said, and
+        connecting the two again moves it."""
+        old = f"{MOVIES}/.hopperyard/films/pass/filter"
+        stack = movies_stack()
+        stack.hopper("filter").output = old
+        edits.change_hopper(stack, "movies", {"input": old, "unprocessed": "/volume2/movies/_left",
+                                              "workspace": "/volume2/movies/.hopper/movies"})
+        self.assertEqual(problems(stack), [
+            f"{old} is where hopper-yard kept the folder between two hoppers before 0.10: connect filter to "
+            "movies again, and it's in .hopperstack"])
+        edits.connect(stack, "filter", "movies")
+        self.assertEqual((stack.hopper("filter").output, stack.hopper("movies").input), (f"{PIPES}/movies",) * 2)
+        self.assertEqual(problems(stack), [])
+
+    def test_a_splitter_from_before_hopperstack(self):
+        old = f"{MOVIES}/.hopperyard/films/pass/filter"
+        stack = movies_stack()
+        edits.add_hopper(stack, "shorts", MOVIES, output=f"{MOVIES}/shorts")
+        for name in ("movies", "shorts"):
+            edits.change_hopper(stack, name, {"input": f"{old}/{name}", "unprocessed": "/volume2/movies/_left",
+                                              "workspace": f"/volume2/movies/.hopper/{name}"})
+        edits.change_hopper(stack, "filter", {"output": old, "process": "move *.mkv movies/{name} *.mp4 shorts/{name}"})
+        self.assertEqual(len(problems(stack)), 2)          # one for each branch
+        edits.fan_out(stack, "filter", "movies")            # any of its lines again
+        self.assertEqual([h.input for h in stack.hoppers[1:]], [f"{PIPES}/movies", f"{PIPES}/shorts"])
+        self.assertEqual(problems(stack), [])
+
+    def test_what_a_hopper_sets_aside_and_places_can_t_go_to_one_folder(self):
+        stack = movies_stack()
+        edits.connect_aside(stack, "filter", "movies")
+        self.assertEqual(stack.hopper("filter").unprocessed, f"{PIPES}/movies")
+        with self.assertRaisesRegex(EditError, "sets aside"):
+            edits.connect(stack, "filter", "movies")
 
 
 if __name__ == "__main__":
@@ -355,7 +465,7 @@ class DeleteFromTheYardTests(unittest.TestCase):
 
     def test_connected_in_series_it_deletes(self):
         stack = movies_stack()
-        self.assertEqual(edits.connect(stack, "filter", "movies"), "movies deletes what it takes from pass/filter")
+        self.assertEqual(edits.connect(stack, "filter", "movies"), "movies deletes what it takes")
         self.assertEqual(stack.hopper("movies").postprocess, "delete")
         self.assertIsNone(stack.hopper("filter").postprocess)              # its input is _download: kept
         self.assertIsNone(edits.connect(stack, "filter", "movies"))         # already: nothing more
@@ -404,7 +514,7 @@ class JoinFoldersTests(unittest.TestCase):
                 (f"{MOVIES}/_download", f"{MOVIES}/extras", "movies already watches"),
                 (f"{MOVIES}/a", "/volume2/tv/a", "can't cross shares"),
                 ("/volume9/x/a", f"{MOVIES}/b", "isn't inside one of the stack's shares"),
-                (f"{MOVIES}/.hopperyard/media/pass/x", f"{MOVIES}/b", "keeps for itself"),
+                (f"{MOVIES}/.hopperstack/media/x", f"{MOVIES}/b", "keeps for itself"),
                 (f"{MOVIES}/a", f"{MOVIES}/a", "can't feed itself")):
             with self.subTest(source=source), self.assertRaisesRegex(EditError, why):
                 edits.join_folders(stack, source, sink, "joiner")

@@ -1,5 +1,5 @@
 # Fan-in, twice: filter and encode both feed movies through one folder
-# (.hopperyard/fanin/into/<watcher>), and movies and camera both place into sorted.
+# (.hopperstack/fanin/<the hopper fed>), and movies and camera both place into sorted.
 name: fanin
 
 services:
@@ -8,7 +8,7 @@ services:
     environment:
       HOPPER_NAME: filter
       HOPPER_INPUT: /volume2/movies/_download
-      HOPPER_OUTPUT: .hopperyard/fanin/into/movies
+      HOPPER_OUTPUT: .hopperstack/fanin/movies
       HOPPER_UNPROCESSED: _unsorted
       HOPPER_PROCESS: move *.mkv *.mp4
     volumes:
@@ -20,7 +20,7 @@ services:
     environment:
       HOPPER_NAME: encode
       HOPPER_INPUT: /volume2/movies/_encode
-      HOPPER_OUTPUT: /volume2/movies/.hopperyard/fanin/into/movies
+      HOPPER_OUTPUT: /volume2/movies/.hopperstack/fanin/movies
       HOPPER_UNPROCESSED: _unsorted
       HOPPER_PROCESS: ${PROCESSORS}/ffmpeg.git@v1.0
     volumes:
@@ -31,7 +31,7 @@ services:
     image: hopper:latest
     environment:
       HOPPER_NAME: movies
-      HOPPER_INPUT: /volume2/movies/.hopperyard/fanin/into/movies
+      HOPPER_INPUT: /volume2/movies/.hopperstack/fanin/movies
       HOPPER_WORKSPACE: /volume2/movies/.hopper/movies
       HOPPER_OUTPUT: /volume2/movies/sorted
       HOPPER_UNPROCESSED: /volume2/movies/_unsorted
