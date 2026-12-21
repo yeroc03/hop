@@ -147,7 +147,7 @@ class ComposeFile:
         stay). With old None, or read by no service, every service reads new
         (env_file: added where it isn't). Returns the services changed."""
         changed = []
-        readers = [name for name in self.service_names() if old is not None and old in self._env_files(name)]
+        readers = [name for name in self.service_names() if old is not None and old in self.env_files(name)]
         for name in readers or self.service_names():
             service = self._service(name)
             node = service.get("env_file")
@@ -163,14 +163,15 @@ class ComposeFile:
                         items[place] = {**item, "path": new}
                     elif str(item) == old:
                         items[place] = new
-                if not readers and new not in self._env_files(name):
+                if not readers and new not in self.env_files(name):
                     items.append(new)
             else:
                 service["env_file"] = new
             changed.append(name)
         return changed
 
-    def _env_files(self, service: str) -> list[str]:
+    def env_files(self, service: str) -> list[str]:
+        """The env files a service reads (env_file:), as they're written."""
         written = self.service(service).get("env_file")
         if written is None:
             return []
