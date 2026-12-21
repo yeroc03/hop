@@ -173,6 +173,14 @@ class Hopper:
                 contract.PATH: "folder"}[command.source.kind]
 
     @property
+    def decides_itself(self) -> str:
+        """Why its output can't be the stack's own folder, when it doesn't run hopper's
+        move: nothing says from outside where its processor puts files."""
+        command = self.command
+        name = command.source.name.removeprefix("hopper-") if command else (self.process or "?").split()[0]
+        return f"{self.label} runs {name}, which decides itself where files go"
+
+    @property
     def steps(self) -> list[list[str]] | None:
         """HOPPER_POSTPROCESS as steps, each its words as written; None when there are
         none (unset, or none), [] when hopper couldn't read it."""

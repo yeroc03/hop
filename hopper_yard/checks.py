@@ -16,7 +16,6 @@ from . import blueprint
 from hopper.spec import folders
 
 from .compose import project_name_problem
-from .edits import decides_itself
 from .model import STACK_FOLDER, Hopper, Stack
 
 
@@ -234,7 +233,7 @@ def move_rules(stack: Stack) -> list[Problem]:
     for hopper in stack.hoppers:
         if hopper.runs not in ("built-in", "unchosen"):
             if is_split(hopper):
-                problems.append(Problem(f"{decides_itself(hopper)}, and its output holds every folder between "
+                problems.append(Problem(f"{hopper.decides_itself}, and its output holds every folder between "
                                         "the stack's hoppers: give it a folder of its own", [hopper.label]))
             continue
         rules = blueprint.move_rules(hopper.command.arguments)
@@ -254,6 +253,8 @@ def move_rules(stack: Stack) -> list[Problem]:
                                     "it a rule into each branch", [hopper.label]))
             continue
         for rule in rules:
+            if rule.destination is None and rule.globs and not any(rule.globs):
+                continue                        # none: it places nothing
             where = rule.destination.split("/", 1)[0] if rule.destination else None
             if where is not None and blueprint.is_template(where):
                 for branch in blueprint.chosen_branches(where) or []:       # another field: can't tell

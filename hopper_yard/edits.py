@@ -182,7 +182,7 @@ def fan_out(stack: Stack, upstream: str, downstream: str) -> str | None:
     folders you name. Returns what was done, in words, or None."""
     feeder, taker, share = _pair(stack, upstream, downstream)
     if feeder.runs not in ("built-in", "unchosen"):
-        raise EditError(f"{decides_itself(feeder)}: give it a folder of its own to split into, and point "
+        raise EditError(f"{feeder.decides_itself}: give it a folder of its own to split into, and point "
                         "each hopper at the folder inside it that's meant for it")
     edges = [edge for edge in stack.graph().fed_by(feeder.label) if edge.kind == OUTPUT]
     takers = [stack.hopper(edge.taker) for edge in edges if edge.taker != taker.label] + [taker]
@@ -206,12 +206,6 @@ def fan_out(stack: Stack, upstream: str, downstream: str) -> str | None:
         said.append(deletes(one))
     said.append(_branch_rules(feeder, [one.name for one in takers]))
     return "; ".join(note for note in said if note) or None
-
-
-def decides_itself(hopper: Hopper) -> str:
-    """Why a hopper's output can't be the stack's own folder."""
-    name = hopper.command.source.name.removeprefix("hopper-") if hopper.command else (hopper.process or "?").split()[0]
-    return f"{hopper.label} runs {name}, which decides itself where files go"
 
 
 def deletes(taker: Hopper) -> str | None:

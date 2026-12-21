@@ -315,6 +315,14 @@ class ConnectTests(unittest.TestCase):
         self.assertIn("filter runs sorter, which decides itself where files go, and its output holds every "
                       "folder between the stack's hoppers: give it a folder of its own", " ".join(problems(stack)))
 
+    def test_a_splitter_set_to_none_feeds_nobody(self):
+        stack = movies_stack()
+        edits.fan_out(stack, "filter", "movies")
+        edits.change_hopper(stack, "filter", {"process": "none"})
+        self.assertEqual(problems(stack), [
+            f"movies watches {PIPES}/movies, which nothing fills any more: connect it to the hopper that should "
+            "feed it, or give filter a move rule into movies"])
+
     def test_fan_out_from_all(self):
         stack = movies_stack()
         edits.change_hopper(stack, "filter", {"process": "all"})
