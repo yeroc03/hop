@@ -2,7 +2,7 @@
 import unittest
 
 from helpers import changed_lines, stack_text
-from hopper_yard.compose import (ComposeError, ComposeFile, image_name, project_name_problem,
+from hop.compose import (ComposeError, ComposeFile, image_name, project_name_problem,
                                  split_outside_variables, split_variable)
 
 MAP_FORM = """\

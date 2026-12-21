@@ -8,8 +8,8 @@ import shlex
 import unittest
 
 from helpers import STACKS, changed_lines, compose_problem, indent, stack_files, stack_text
-from hopper_yard import blueprint
-from hopper_yard.translate import read_stack, write_stack
+from hop import blueprint
+from hop.translate import read_stack, write_stack
 
 # A new value for each setting, and the Hopper attribute that holds it.
 NEW_VALUES = {

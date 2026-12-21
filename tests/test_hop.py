@@ -19,15 +19,16 @@ from pathlib import Path
 
 from helpers import STACKS, stack_text
 
-from hopper_yard import blueprint, checks, docker, edits
+from hop import blueprint, checks, edits
+from hopper_yard import docker
 from hopper_yard.cli import main
-from hopper_yard.compose import ComposeFile
-from hopper_yard.hop import HopError, compile_hop, looks_like_hop
-from hopper_yard.hop.printer import print_hop
-from hopper_yard.hop.tokens import tokens
-from hopper_yard.templates import next_web_port
-from hopper_yard.model import Mount
-from hopper_yard.translate import read_stack, write_stack
+from hop.compose import ComposeFile
+from hop.language import HopError, compile_hop, looks_like_hop
+from hop.language.printer import print_hop
+from hop.language.tokens import tokens
+from hop.templates import next_web_port
+from hop.model import Mount
+from hop.translate import read_stack, write_stack
 from hopper import config
 from hopper.spec import contract
 

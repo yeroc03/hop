@@ -2,9 +2,9 @@
 import unittest
 
 from helpers import stack_text
-from hopper_yard import checks
-from hopper_yard.model import Hopper, Mount, Stack
-from hopper_yard.translate import read_stack
+from hop import checks
+from hop.model import Hopper, Mount, Stack
+from hop.translate import read_stack
 
 
 def hopper(name, input, output=None, unprocessed=None, shares=("/volume2/movies",)):

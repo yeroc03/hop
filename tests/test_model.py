@@ -3,8 +3,8 @@ import unittest
 from pathlib import PurePosixPath as P
 
 from helpers import stack_text
-from hopper_yard.model import Hopper, Mount, Share
-from hopper_yard.translate import read_stack
+from hop.model import Hopper, Mount, Share
+from hop.translate import read_stack
 
 
 def folders(name):

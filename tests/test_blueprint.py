@@ -2,10 +2,10 @@
 import unittest
 
 from helpers import stack_files
-from hopper_yard import blueprint
+from hop import blueprint
 from hopper.spec.contract import ContractError
-from hopper_yard.blueprint import INPUT, NAME, OUTPUT, POSTPROCESS, PROCESS, UNPROCESSED, WORKSPACE
-from hopper_yard.translate import read_stack
+from hop.blueprint import INPUT, NAME, OUTPUT, POSTPROCESS, PROCESS, UNPROCESSED, WORKSPACE
+from hop.translate import read_stack
 
 
 class FillInDefaultsTests(unittest.TestCase):

@@ -7,10 +7,10 @@ compose accepts it.
 import unittest
 
 from helpers import STACKS, changed_lines, compose_problem, stack_text
-from hopper_yard import edits, templates
-from hopper_yard.checks import check_stack
-from hopper_yard.edits import EditError
-from hopper_yard.translate import read_stack, write_stack
+from hop import edits, templates
+from hop.checks import check_stack
+from hop.edits import EditError
+from hop.translate import read_stack, write_stack
 
 MOVIES = "/volume2/movies"
 PIPES = f"{MOVIES}/.hopperstack/films"         # movies_stack is called films
