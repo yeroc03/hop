@@ -9,7 +9,6 @@ hopper image (design rule 3), which isn't done here yet.
 """
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 
@@ -92,38 +91,8 @@ def nested_watchers(stack: Stack) -> list[Problem]:
 
 def circles(stack: Stack) -> list[Problem]:
     """No hopper feeds itself, directly or round a circle of hoppers: files would never leave."""
-    feeds: dict[str, list[str]] = {hopper.label: [] for hopper in stack.hoppers}
-    for folder in stack.folders().values():
-        for feeder in folder.filled_by + folder.set_aside_by:
-            for taker in folder.watched_by:
-                if taker not in feeds.setdefault(feeder, []):
-                    feeds[feeder].append(taker)
-
-    problems, reported = [], set()
-    for start in feeds:
-        for circle in _circles_from(start, feeds):
-            if frozenset(circle) not in reported:
-                reported.add(frozenset(circle))
-                problems.append(Problem("files go round in a circle: " + " → ".join(circle + [circle[0]]),
-                                        circle))
-    return problems
-
-
-def _circles_from(start: str, feeds: dict[str, list[str]]) -> list[list[str]]:
-    """Every path from start that comes back to start, without passing through it twice."""
-    found, path = [], [start]
-
-    def walk(name):
-        for taker in feeds.get(name, []):
-            if taker == start:
-                found.append(list(path))
-            elif taker not in path:
-                path.append(taker)
-                walk(taker)
-                path.pop()
-
-    walk(start)
-    return found
+    return [Problem("files go round in a circle: " + " → ".join(circle + circle[:1]), circle)
+            for circle in stack.graph().circles()]
 
 
 def own_path(stack: Stack) -> list[Problem]:
@@ -245,7 +214,7 @@ def move_rules(stack: Stack) -> list[Problem]:
         for rule in rules:
             where = rule.destination.split("/", 1)[0] if rule.destination else None
             if where is not None and blueprint.is_template(where):
-                branches = chosen_branches(where)
+                branches = blueprint.chosen_branches(where)
                 if branches is None:
                     reached = None              # the branch comes from another field: can't tell
                     continue
@@ -271,19 +240,6 @@ def move_rules(stack: Stack) -> list[Problem]:
                 problems.append(Problem(f"{hopper.label} has no move rule into its branch {branch}, "
                                         "so nothing reaches it", [hopper.label]))
     return problems
-
-
-CHOOSE = re.compile(r"\{choose:(\d+)\}")
-
-
-def chosen_branches(where: str) -> list[str] | None:
-    """The branches a destination's first folder can be when its only field is
-    move's {choose:N} (enc{choose:3}: enc0, enc1, enc2), or None when another
-    field decides it, which can't be told from here."""
-    found = CHOOSE.findall(where)
-    if len(found) != 1 or blueprint.is_template(CHOOSE.sub("", where)):
-        return None
-    return [CHOOSE.sub(str(number), where) for number in range(int(found[0]))]
 
 
 CHECKS = (stack_name, hopper_names, inputs, one_watcher, nested_watchers, circles, own_path, one_share,

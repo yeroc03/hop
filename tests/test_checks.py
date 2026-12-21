@@ -128,7 +128,7 @@ class NameAndInputTests(unittest.TestCase):
         stack = read_stack(text)
         self.assertEqual(stack.hoppers[0].label, "(odd)")
         found = [problem.message for problem in checks.check_stack(stack)]
-        self.assertIn("service odd: HOPPER_NAME is required: the hopper's name", found)
+        self.assertIn("service odd: a hopper's name is required", found)
 
     def test_inputs(self):
         found = messages(hopper("a", None), hopper("b", "relative/in"))

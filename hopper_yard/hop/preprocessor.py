@@ -24,7 +24,8 @@ back into words, for the printer; in_order is the order they're put in a file.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+
+from hopper.spec.settings import PREPROCESS, Setting, of
 
 from .. import blueprint
 from .mistakes import error_at
@@ -35,23 +36,9 @@ UNITS = {"h": 3600, "m": 60, "s": 1}        # longest first: 7200 is written 2h
 TIME = re.compile(r"(?P<number>[0-9]+)(?P<unit>[smh])")
 
 
-@dataclass(frozen=True)
-class Parameter:
-    name: str                       # as hop writes it: --quiet
-    setting: str                    # hopper's: HOPPER_QUIET_SECONDS
-    counted_in: str | None = None   # a time: the unit hopper's setting counts ("s", "m")
-
-
-PARAMETERS = (
-    Parameter("--quiet", "HOPPER_QUIET_SECONDS", "s"),
-    Parameter("--stalled", "HOPPER_STALLED_MINUTES", "m"),
-    Parameter("--scan", "HOPPER_SCAN_SECONDS", "s"),
-    Parameter("--max-files", "HOPPER_MAX_FILES"),
-    Parameter("--staging", "HOPPER_STAGING"),
-    Parameter("--first-scan", "HOPPER_FIRST_SCAN"),
-    Parameter("--temp-patterns", "HOPPER_TEMP_PATTERNS"),
-)
-BY_NAME = {parameter.name: parameter for parameter in PARAMETERS}
+# hopper's settings, by the names they have here (hopper.spec.settings).
+PARAMETERS = of(PREPROCESS)
+BY_NAME = {parameter.option: parameter for parameter in PARAMETERS}
 
 
 def read(words: list[Token]) -> dict[str, str]:
@@ -64,7 +51,7 @@ def read(words: list[Token]) -> dict[str, str]:
         parameter = BY_NAME.get(name)
         if parameter is None:
             raise error_at(f"{word.raw} isn't one of ^base's parameters: they're {', '.join(BY_NAME)}", word)
-        if parameter.setting in settings:
+        if parameter.variable in settings:
             raise error_at(f"{name} is given twice", word)
         given = word
         if not equals:
@@ -72,34 +59,34 @@ def read(words: list[Token]) -> dict[str, str]:
                 raise error_at(f"{name} is followed by its value", word)
             given = waiting.pop(0)
             text = given.text
-        settings[parameter.setting] = value(parameter, text, given)
+        settings[parameter.variable] = value(parameter, text, given)
     return settings
 
 
-def value(parameter: Parameter, text: str, token: Token) -> str:
+def value(parameter: Setting, text: str, token: Token) -> str:
     """One parameter's value as hopper's setting has it: 10m is 600 in seconds."""
-    if parameter.counted_in:
+    if parameter.seconds:
         text = time(parameter, text, token)
-    problem = blueprint.setting_problem(parameter.setting, text)
+    problem = blueprint.setting_problem(parameter.variable, text)
     if problem:
-        raise error_at(problem.replace(parameter.setting, parameter.name), token)
+        raise error_at(problem.replace(parameter.variable, parameter.option), token)
     return text
 
 
-def time(parameter: Parameter, text: str, token: Token) -> str:
+def time(parameter: Setting, text: str, token: Token) -> str:
     found = TIME.fullmatch(text)
     if found is None:
-        raise error_at(f"{parameter.name} is a time, a whole number and its unit (90s, 10m, 2h), not {text}", token)
+        raise error_at(f"{parameter.option} is a time, a whole number and its unit (90s, 10m, 2h), not {text}", token)
     seconds = int(found["number"]) * UNITS[found["unit"]]
-    if seconds % UNITS[parameter.counted_in]:
-        raise error_at(f"{parameter.name} is in whole minutes, not {text}", token)
-    return str(seconds // UNITS[parameter.counted_in])
+    if seconds % parameter.seconds:
+        raise error_at(f"{parameter.option} is in whole minutes, not {text}", token)
+    return str(seconds // parameter.seconds)
 
 
 def in_order(settings: dict[str, str]) -> dict[str, str]:
     """The preprocessor's settings first, as they're listed here, then the rest:
     the same hopper is the same file, however its .hop says it."""
-    first = {p.setting: settings[p.setting] for p in PARAMETERS if p.setting in settings}
+    first = {p.variable: settings[p.variable] for p in PARAMETERS if p.variable in settings}
     return {**first, **settings}
 
 
@@ -109,15 +96,15 @@ def written(settings: dict[str, str]) -> tuple[list[str], dict[str, str]]:
     words: list[str] = []
     left = dict(settings)
     for parameter in PARAMETERS:
-        text = settings.get(parameter.setting)
-        if text is None or blueprint.setting_problem(parameter.setting, text):
+        text = settings.get(parameter.variable)
+        if text is None or blueprint.setting_problem(parameter.variable, text):
             continue
-        if parameter.counted_in:
+        if parameter.seconds:
             if text != str(int(text)):                  # 0600, which 10m wouldn't give back
                 continue
-            text = as_time(int(text) * UNITS[parameter.counted_in])
-        words += [parameter.name, text]
-        del left[parameter.setting]
+            text = as_time(int(text) * parameter.seconds)
+        words += [parameter.option, text]
+        del left[parameter.variable]
     return words, left
 
 

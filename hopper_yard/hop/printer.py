@@ -31,7 +31,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 
-from hopper import contract
+from hopper.spec import contract
 
 from .. import blueprint
 from ..compose import ComposeFile
@@ -199,7 +199,7 @@ class Printer:
         for step in steps:
             parts.append(self.step(step))
         fed = self.chain(hopper.input_folder)
-        if fed and fed[0] in ("pass", "aside") and not any(step.source.kind == contract.HOPPER and step.source.name == blueprint.DELETE_STEP
+        if fed and fed[0] in ("pass", "aside") and not any(step.source.kind == contract.STANDARD and step.source.name == blueprint.DELETE_STEP
                                                         for step in steps):
             self.unsaid.append(f"{hopper.name} keeps what it takes from its chain folder (no delete): "
                                "hop's | and 2| always delete")
@@ -214,7 +214,7 @@ class Printer:
         if command is None:
             self.unsaid.append(f"{hopper.name}'s HOPPER_PROCESS, which hopper can't read")
             return "@move"
-        if command.source.kind == contract.HOPPER:
+        if command.source.kind == contract.STANDARD:
             if command.written == contract.NONE:
                 return "@none"
             rules = self.move_rules(hopper) or []
@@ -240,7 +240,7 @@ class Printer:
             return ()
 
     def step(self, step: contract.Command) -> str:
-        if step.source.kind == contract.HOPPER:
+        if step.source.kind == contract.STANDARD:
             return self.call(f"+{step.name}", step.arguments)
         source = str(step.source)
         if source not in self.steps:
@@ -314,7 +314,7 @@ class Printer:
 
     def move_rules(self, hopper: Hopper) -> list[blueprint.Rule] | None:
         command = hopper.command
-        if command is None or command.source.kind != contract.HOPPER or command.written == contract.NONE:
+        if command is None or command.source.kind != contract.STANDARD or command.written == contract.NONE:
             return None
         return blueprint.move_rules(list(command.arguments))
 

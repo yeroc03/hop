@@ -21,8 +21,9 @@ import re
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 
-from hopper import contract
-from hopper.contract import ContractError
+from hopper.spec import contract
+from hopper.spec.contract import ContractError
+from hopper.spec.graph import Graph, Node
 
 from . import blueprint
 
@@ -151,7 +152,7 @@ class Hopper:
         if command is None:
             return f"unknown ({(self.process or '').split()[0] if self.process else '?'!r})"
         source = command.source
-        if source.kind == contract.HOPPER:
+        if source.kind == contract.STANDARD:
             return f"hopper's own {command.words[0]}"
         if source.kind == contract.GIT:
             return str(source) + ("" if source.ref else " (unpinned)")
@@ -168,8 +169,8 @@ class Hopper:
         command = self.command
         if command is None:
             return "unknown"
-        return {contract.HOPPER: "built-in", contract.GIT: "repo",
-                contract.FOLDER: "folder"}[command.source.kind]
+        return {contract.STANDARD: "built-in", contract.GIT: "repo",
+                contract.PATH: "folder"}[command.source.kind]
 
     @property
     def steps(self) -> list[list[str]] | None:
@@ -192,7 +193,7 @@ class Hopper:
         except ContractError:
             pass
         for source in sources:
-            if source.kind == contract.FOLDER:
+            if source.kind == contract.PATH:
                 found.add(source.where)
         return found
 
@@ -301,34 +302,23 @@ class Stack:
             found += [share for share in hopper.shares if share not in found]
         return found
 
+    def graph(self) -> Graph:
+        """How its hoppers join, as hopper reads it (hopper.spec.graph): by the folders they
+        use and, for a splitter, move's rules. By their labels, since a name can be missing."""
+        return Graph(Node(hopper.label, str(hopper.input_folder), str(hopper.output_folder),
+                          str(hopper.unprocessed_folder), hopper.command)
+                     for hopper in self.hoppers if hopper.input_folder is not None)
+
     def folders(self) -> dict[PurePosixPath, Folder]:
         """Every folder its hoppers use, by path, worked out from their settings."""
-        folders: dict[PurePosixPath, Folder] = {}
-
-        def folder(path: PurePosixPath) -> Folder:
-            return folders.setdefault(path, Folder(path))
-
+        found = {}
+        for folder in self.graph().folders.values():
+            path = PurePosixPath(folder.path)
+            found[path] = Folder(path, folder.watched_by, folder.filled_by, folder.set_aside_by,
+                                 fans_out=bool(folder.holds))
         for hopper in self.hoppers:
-            if hopper.input_folder is None:
-                continue
-            folder(hopper.input_folder).watched_by.append(hopper.label)
-            folder(hopper.output_folder).filled_by.append(hopper.label)
-            folder(hopper.unprocessed_folder).set_aside_by.append(hopper.label)
-            written = {hopper.input_folder: True,
-                       hopper.output_folder: hopper.output is not None,
-                       hopper.unprocessed_folder: hopper.unprocessed is not None}
-            for path, was_written in written.items():
-                if was_written and not folders[path].is_chain_folder:
-                    folders[path].named = True
-
-        # A watched folder inside a hopper's output is filled by that hopper too:
-        # a fan-out's branches (.hopperyard/<stack>/pass/split/ebooks).
-        for watched in [f for f in folders.values() if f.watched_by]:
-            for parent in watched.path.parents:
-                if parent in folders and folders[parent].filled_by:
-                    for name in folders[parent].filled_by:
-                        if name not in watched.filled_by:
-                            watched.filled_by.append(name)
-                    folders[parent].fans_out = True
-                    break
-        return folders
+            for path, written in ((hopper.input_folder, hopper.input), (hopper.output_folder, hopper.output),
+                                  (hopper.unprocessed_folder, hopper.unprocessed)):
+                if path is not None and written is not None and not found[path].is_chain_folder:
+                    found[path].named = True
+        return found

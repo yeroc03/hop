@@ -1,24 +1,20 @@
 """hopper's rules, as hopper-yard needs them, in one place.
 
-What a hopper is comes from hopper itself, ``hopper.contract`` (the submodule
-in external/hopper): the settings that give a hopper its shape, how the
-process and postprocess settings split into commands, and what a command's
-first word, its source, is. This module adds what the board needs around
-it: what hopper uses for a setting left unset, where a relative folder goes,
-which names a hopper may have, move's rules, and how hopper-yard writes a
-value. Nothing else in hopper-yard knows hopper's rules.
+What a hopper is comes from hopper itself, ``hopper.spec`` (the submodule in
+external/hopper): the settings that give a hopper its shape, how the process
+and postprocess settings split into commands, what each setting can be, where
+a hopper's folders are, move's rules. This module is where hopper-yard meets
+it: settings as compose writes them, which may hold a variable compose hasn't
+filled in yet, and how hopper-yard writes a value. Nothing else in hopper-yard
+knows hopper's rules.
 """
 from __future__ import annotations
 
 import re
-import shlex
-from dataclasses import dataclass
-from pathlib import PurePosixPath
 from typing import Mapping
 
-from hopper import contract
-from hopper.config import NAME_RE, SECRETS, ConfigError, configure
-from hopper.contract import ContractError
+from hopper.spec import contract, folders, move, settings
+from hopper.spec.contract import ContractError
 
 # The settings hopper-yard reads and writes: the seven that give a hopper its
 # shape (the contract's), the workspace among them, which hopper-yard sets for
@@ -33,7 +29,7 @@ POSTPROCESS = contract.POSTPROCESS
 SETTINGS = contract.SHAPE
 
 # hopper's own folder in each share: <share>/.hopper/<name> is a hopper's workspace.
-WORKSPACE_FOLDER = ".hopper"
+WORKSPACE_FOLDER = folders.WORKSPACE_FOLDER
 
 # Where hopper looks inside its container.
 DATA_DIR = "/data"
@@ -81,21 +77,15 @@ CONTAINER_VARIABLES = (
 
 
 def is_secret(name: str) -> bool:
-    """A HOPPER_ name hopper reads as a secret, never a setting (hopper's config.SECRETS):
-    it belongs in the stack's env file, where every other HOPPER_ name is refused."""
-    return name in SECRETS
+    """A HOPPER_ name hopper reads as a secret, never a setting: it belongs in the
+    stack's env file, where every other HOPPER_ name is refused."""
+    return name in settings.SECRETS
 
 
 def setting_problem(name: str, value: str) -> str | None:
     """What hopper says is wrong with a value for one of the settings that tune it
     (HOPPER_STAGING=teleport), or None. A blank one is wrong too: hopper reads it as unset."""
-    if not value.strip():
-        return f"{name} has no value"
-    try:
-        configure(contract.Hopper(name="any", input="/any"), {name: value})
-    except ConfigError as error:
-        return str(error)
-    return None
+    return settings.problem(name, value)
 
 
 # hopper's own steps: built in (delete, cleanup) and in its library (notify ...).
@@ -106,37 +96,35 @@ DELETE_STEP = "delete"          # removes the job's originals from the input fol
 
 # hopper's move (also copy, cp, mv and rename): its rules, the files then where they go.
 MOVE_WORDS = contract.MOVE_NAMES
+ALL = contract.ALL
 NONE = contract.NONE
-DEFAULT_TEMPLATE = "{parent}/{name}"        # where move puts a file no destination names
+Rule, move_rules, write_move = move.Rule, move.rules, move.write
+is_template, chosen_branches, named_branches = move.is_template, move.chosen_branches, move.branches
+DEFAULT_TEMPLATE = move.DEFAULT_TEMPLATE    # where move puts a file no destination names
 
 
-def fill_in_defaults(settings: Mapping[str, str | None]) -> dict[str, str]:
+def fill_in_defaults(given: Mapping[str, str | None]) -> dict[str, str]:
     """The HOPPER_ settings a hopper actually runs with, from the ones compose gives it.
 
     A blank or missing setting gets hopper's default, and a relative folder is
-    placed beside the input folder (same parent, so the same share). Folders
-    come back as absolute paths when the input is known.
-
-    This is the one function that knows hopper's defaults (hopper's config.configure).
+    placed where hopper puts it, beside the input folder. Folders come back as
+    absolute paths when the input is known (hopper.spec.folders).
     """
-    filled = {key: value for key, value in settings.items() if value is not None and value.strip()}
-    name = filled.get(NAME, "")
-    filled.setdefault(OUTPUT, "processed")
-    filled.setdefault(UNPROCESSED, "_unprocessed")
-    filled.setdefault(WORKSPACE, f"{WORKSPACE_FOLDER}/{name}")
+    filled = {key: value for key, value in given.items() if value is not None and value.strip()}
+    filled.setdefault(OUTPUT, folders.OUTPUT)
+    filled.setdefault(UNPROCESSED, folders.UNPROCESSED)
+    filled.setdefault(WORKSPACE, folders.default_workspace(filled.get(NAME, "")))
     filled.setdefault(PROCESS, contract.MOVE)
     if INPUT in filled:
-        beside = PurePosixPath(filled[INPUT]).parent
         for key in (OUTPUT, UNPROCESSED, WORKSPACE):
-            if not is_absolute(filled[key]):
-                filled[key] = str(beside / filled[key])
+            filled[key] = folders.beside(filled[INPUT], filled[key])
     return filled
 
 
 def is_absolute(path: str) -> bool:
     """An absolute path, counting one that starts with a compose variable
     (${MOVIES}/sorted): compose fills it in before hopper sees it."""
-    return path.startswith("/") or path.startswith("$")
+    return folders.is_absolute(path)
 
 
 def read_process(text: str) -> contract.Command:
@@ -211,64 +199,12 @@ def same_meaning(setting: str, old: str | None, new: str | None) -> bool:
 
 def name_problem(name: str | None) -> str | None:
     """What's wrong with a hopper's name, or None if hopper accepts it."""
-    if not name:
-        return f"{NAME} is required: the hopper's name"
-    if not NAME_RE.match(name):
-        return (f"{name!r} must be lower-case letters, digits, - or _, "
-                "at most 32, starting with a letter or digit")
-    if name in ("job", "dry") or name.endswith("-dry"):
-        return f"{name!r} would make its job names ambiguous (job, dry and names ending in -dry)"
-    return None
-
-
-# -- move's rules ---------------------------------------------------------------------
-
-@dataclass
-class Rule:
-    """One of move's rules: globs, then the destination they go to. No
-    destination: placed as they arrived ({parent}/{name}). No globs: every file
-    left, so only the last rule may have none."""
-    globs: list[str]
-    destination: str | None
-
-
-def is_template(token: str) -> bool:
-    """A token with a {field} in it is a destination; any other is a glob (move.py)."""
-    return "{" in token or "}" in token
-
-
-def move_rules(arguments: list[str]) -> list[Rule]:
-    """move's arguments as its rules: globs collect until a destination closes a
-    rule; globs left over at the end are a rule with no destination."""
-    rules: list[Rule] = []
-    globs: list[str] = []
-    for token in arguments:
-        if is_template(token):
-            rules.append(Rule(globs, token))
-            globs = []
-        else:
-            globs.append(token)
-    if globs:
-        rules.append(Rule(globs, None))
-    return rules
-
-
-def write_move(word: str, rules: list[Rule]) -> str:
-    """HOPPER_PROCESS for move with these rules: the word, then a rule a line
-    (hopper reads new lines as spaces), quoted only where hopper's split would
-    need it; a glob that matches nothing is written ""."""
-    lines = [word] + [" ".join([quote(glob) for glob in rule.globs]
-                               + ([quote(rule.destination)] if rule.destination else []))
-                      for rule in rules]
-    return "\n".join(line for line in lines if line)
+    return contract.name_problem(name)
 
 
 def quote(token: str) -> str:
-    if token == "":
-        return '""'
-    if any(character in token for character in " \t\n'\"\\;#"):
-        return shlex.quote(token)
-    return token
+    """A word as hopper's settings split it, quoted only when it has to be."""
+    return '""' if token == "" else contract.quote(token)
 
 
 def with_step(postprocess: str | None, step: str) -> str:

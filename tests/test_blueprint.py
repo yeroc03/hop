@@ -3,7 +3,7 @@ import unittest
 
 from helpers import stack_files
 from hopper_yard import blueprint
-from hopper.contract import ContractError
+from hopper.spec.contract import ContractError
 from hopper_yard.blueprint import INPUT, NAME, OUTPUT, POSTPROCESS, PROCESS, UNPROCESSED, WORKSPACE
 from hopper_yard.translate import read_stack
 

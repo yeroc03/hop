@@ -28,7 +28,8 @@ from hopper_yard.hop.tokens import tokens
 from hopper_yard.templates import next_web_port
 from hopper_yard.model import Mount
 from hopper_yard.translate import read_stack, write_stack
-from hopper import config, contract
+from hopper import config
+from hopper.spec import contract
 
 HOP = STACKS / "hop"
 FAKE_DOCKER = Path(__file__).resolve().parent / "bin" / "docker"
