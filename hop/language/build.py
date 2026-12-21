@@ -25,6 +25,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 
+from hopper.spec import contract
+
 from .. import blueprint, edits
 from ..edits import EditError
 from ..model import Mount, Stack
@@ -146,8 +148,8 @@ class Builder:
         is written as it is (it may hold ${PROCESSORS}); only the arguments' $ are doubled."""
         if processor.kind == "move":
             return "move"                       # phase 4 writes its rules
-        if processor.kind == "none":
-            return for_compose(command(["none", *processor.arguments]))
+        if processor.kind in contract.WHOLE:
+            return processor.kind               # all, none: a command in a word
         arguments = for_compose(command(processor.arguments))
         return " ".join(part for part in (processor.source, arguments) if part)
 
@@ -183,7 +185,7 @@ class Builder:
                     edits.fan_out(self.stack, plan.name, pipe.taker)
         except EditError as error:
             line = (plan.aside_pipe or plan.pipes[0]).line
-            raise self.fail(f"hopper-yard can't join #{plan.name} to what it feeds: {error}", line) from None
+            raise self.fail(f"can't join #{plan.name} to what it feeds: {error}", line) from None
 
     # -- phase 4: move's rules ------------------------------------------------------------------
 

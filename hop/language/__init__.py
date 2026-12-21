@@ -1,6 +1,5 @@
-"""The .hop compiler: a stack written in hop, compiled to the compose file
-hopper-yard works with. The language is in the project's hop.md, this
-compiler's design in hop-compiler.md.
+"""The .hop language: a stack written in it, compiled to a compose file.
+docs/language.md is the language itself.
 
     pdf.hop
        │ 1 tokens   words with a kind, a line and a column, quoted or not    tokens.py
@@ -11,7 +10,7 @@ compiler's design in hop-compiler.md.
        │ 6 check    checks.check_stack plus .hop's own, cited by line         checks.py
        ▼ 7 write   templates + translate → pdf.yaml                           here
 
-Stages 1 to 4 know nothing of compose; 5 to 7 are hopper-yard as it stands
+Stages 1 to 4 know nothing of compose; 5 to 7 are the rest of hop
 (the model is the intermediate form, the board's actions the code
 generation): the pic → troff arrangement, a little language that writes
 another program's input, and that input stays the truth. After the first
@@ -72,10 +71,12 @@ def looks_like_hop(text: str) -> bool:
 
 def compile_hop(text: str, file: str = "stack.hop", folder: Path | None = None,
                 find_processor: Callable[[str], str | None] | None = None,
-                setup: Setup = DEFAULT_SETUP, onto: str | None = None) -> Compiled:
+                setup: Setup = DEFAULT_SETUP, onto: str | None = None,
+                env_file: Path | None = None) -> Compiled:
     """Compile a .hop file's text. folder is where it sits (the stacks folder),
-    for its env file; without one, the env file isn't read. find_processor says
-    whether hopper-yard's catalog of processors has a name (None: no catalog).
+    for its env file; without one, the env file isn't read. env_file is read
+    instead of the one the .hop names. find_processor says
+    whether a catalog of processors has a name (None: there's no catalog).
 
     onto is a compose file to write the stack into, in place (the hop tab's
     Edit): what the .hop says changes there, as the board's actions would, and
@@ -88,7 +89,10 @@ def compile_hop(text: str, file: str = "stack.hop", folder: Path | None = None,
 
     mistakes: list[Mistake] = []
     values: dict[str, str] = {}
-    if folder is not None:
+    if env_file is not None:
+        values = read_values([Path(env_file)])
+        required_values(names, values, str(env_file))
+    elif folder is not None:
         env_path = Path(folder) / setup.env_file
         values = read_values([Path(folder) / ".env", env_path])
         if not env_path.is_file():
@@ -219,5 +223,5 @@ def write(built: Built, file: str, setup: Setup) -> str:
     for hopper in built.stack.hoppers:
         for name, value in built.settings.get(hopper.name, {}).items():
             compose.set_variable(hopper.service, name, for_compose(value))
-    return f"# written by hopper-yard from {Path(file).name}: from here on, this file is the stack\n" \
+    return f"# written by hop from {Path(file).name}: from here on, this file is the stack\n" \
         + compose.text()

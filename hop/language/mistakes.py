@@ -1,6 +1,6 @@
 """What can be wrong with a .hop file, and how it's said.
 
-hop.md keeps two kinds of mistake apart, as hopper-yard does:
+Two kinds of mistake are kept apart:
 
     error     the file can't be read, or compose couldn't take what it says:
               nothing is built (HopError carries them)

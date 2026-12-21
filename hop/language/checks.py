@@ -1,6 +1,6 @@
 """Stage 6: the checks, cited by .hop line.
 
-hopper-yard's own checks (checks.check_stack) run as they are, on a resolved
+A stack's checks (checks.check_stack) run as they are, on a resolved
 copy of the stack: every ${NAME} filled in from the env files, as compose will
 fill them, so a share spelled two ways (${BOOKS:-/volume2/books} and
 /volume2/books) is one share. Their messages are then put in .hop's words: a
@@ -26,6 +26,7 @@ from pathlib import Path
 
 from .. import checks
 from ..model import Mount, Stack
+from ..variables import read_env
 from .facts import Facts
 from .mistakes import Mistake
 from .names import Names
@@ -44,24 +45,13 @@ def check(stack: Stack, names: Names, facts: Facts, values: dict[str, str]) -> l
 
 def read_values(paths: list[Path]) -> dict[str, str]:
     """NAME=value from env files, later files winning, as compose takes
-    several --env-file. Used only to fill in paths for the checks."""
+    several --env-file. A file that isn't there says nothing."""
     values: dict[str, str] = {}
     for path in paths:
         try:
-            text = path.read_text(errors="replace")
+            values |= read_env(path.read_text(errors="replace"), values)
         except OSError:
             continue
-        for line in text.splitlines():
-            line = line.strip()
-            if not line or line.startswith("#") or "=" not in line:
-                continue
-            name, _, value = line.removeprefix("export ").partition("=")
-            value = value.strip()
-            if len(value) >= 2 and value[0] == value[-1] == "'":
-                value = value[1:-1]
-            elif len(value) >= 2 and value[0] == value[-1] == '"':
-                value = value[1:-1].replace('\\"', '"').replace("\\\\", "\\").replace("$$", "$")
-            values[name.strip()] = value
     return values
 
 

@@ -1,7 +1,7 @@
 """The printer: a stack as .hop, the compiler's other direction.
 
-The compose file stays the stack; this says it in hop, for the compose pane's
-hop tab and for `hopper-yard print`. What it prints compiles back to the
+The compose file stays the stack; this says it in hop, for hopper-yard's
+hop tab and for `hop -t hop`. What it prints compiles back to the
 same file (`tests/test_hop.py` compiles every example, prints it, and
 compiles that), apart from what hop can't say, which it names in a comment
 rather than leaving out quietly.
@@ -19,7 +19,7 @@ same:
 Chain folders (.hopperstack/STACK/...) aren't named: they're the lines between
 hoppers, `#a | #b` (series), `#split *.pdf | #pdfs` (a branch of a fan-out)
 and `#tv 2| #anime` (what one sets aside, another's input). hopper's own
-processors (@move, @none) and steps (+delete, +cleanup ...) are never
+processors (@move, @all, @none) and steps (+delete, +cleanup ...) are never
 declared. When a ComposeFile is given, each hopper's own settings are printed
 in its parentheses: the preprocessor's as ^base(--max-files 25), first, the
 rest as they are (CLEANUP_PATTERNS=...), last. Where hop has two spellings,
@@ -220,8 +220,8 @@ class Printer:
             self.unsaid.append(f"{hopper.name}'s HOPPER_PROCESS, which hopper can't read")
             return "@move"
         if command.source.kind == contract.STANDARD:
-            if command.written == contract.NONE:
-                return "@none"
+            if command.written in contract.WHOLE:
+                return f"@{command.written}"
             rules = self.move_rules(hopper) or []
             if rules and rules[-1].destination is None:     # globs placed as they arrived
                 return self.call("@move", rules[-1].globs)
@@ -233,7 +233,7 @@ class Printer:
 
     def unique_declared(self, name: str, declared: dict[str, str]) -> str:
         found, n = name, 2
-        while found in declared.values() or found in ("move", "none"):
+        while found in declared.values() or found in (contract.MOVE, *contract.WHOLE):
             found, n = f"{name}_{n}", n + 1
         return found
 
@@ -319,7 +319,7 @@ class Printer:
 
     def move_rules(self, hopper: Hopper) -> list[blueprint.Rule] | None:
         command = hopper.command
-        if command is None or command.source.kind != contract.STANDARD or command.written == contract.NONE:
+        if command is None or command.source.kind != contract.STANDARD or command.written in contract.WHOLE:
             return None
         return blueprint.move_rules(list(command.arguments))
 

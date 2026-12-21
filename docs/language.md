@@ -1,0 +1,262 @@
+# The hop language
+
+A `.hop` file is one stack: what its hoppers are, and how files flow between them. It leaves out
+everything that can be worked out: containers, mounts, the folders between two hoppers.
+
+- [A first one](#a-first-one)
+- [The signs](#the-signs)
+- [Binding, and putting together](#binding-and-putting-together)
+- [Processors and steps](#processors-and-steps)
+- [Folders](#folders)
+- [The preprocessor](#the-preprocessor)
+- [The graph](#the-graph)
+- [Sorting and splitting](#sorting-and-splitting)
+- [Defaults](#defaults)
+- [Variables and secrets](#variables-and-secrets)
+- [What you never write](#what-you-never-write)
+- [When something's wrong](#when-somethings-wrong)
+
+## A first one
+
+```hop
+stack letters
+env   stack.env
+
+// what runs
+@envelope = envelope:v1.0
+
+// where
+$documents = /volume2/documents
+$letters   = $documents(letters)
+$mailed    = $documents(mailed)
+
+// a hopper: a processor, and the steps after it
+#envelope = (@envelope +delete)
+
+// how files flow
+$letters > #envelope > $mailed
+```
+
+It reads: a stack called `letters`. Its one hopper, `#envelope`, watches `letters`, runs the
+`envelope` processor over what arrives, puts the results in `mailed` and deletes the originals.
+
+A file has three parts, and this order reads best, though only the first line has a fixed place:
+
+1. **the header**: `stack` and the stack's name, first of all. Then `env` and the env file its
+   containers read, if it isn't `stack.env`. (`name` and `environment` are the same two words.)
+2. **the declarations**: `something = what it is`, in any order.
+3. **the graph**: arrows between names.
+
+A comment is a whole line starting with `//`. Nothing after code on a line is a comment, so a `//` in an
+address is safe. Statements end with the line, or with `;`.
+
+## The signs
+
+The first character says what a word is:
+
+| | Is | For instance |
+|---|---|---|
+| `#name` | a hopper | `#movies` |
+| `$name` | a folder | `$download` |
+| `@name` | a processor: the program a hopper runs | `@filebot` |
+| `+name` | a step: what's done after it | `+delete` |
+| `^name` | a preprocessor: how a hopper takes work in | `^patient` |
+| `<NAME>` | a variable of the stack's | `<MOVIES>` |
+| `{field}` | something `move` fills in | `{parent}/{name}` |
+
+`#movies` and `$movies` are two different things. A word without a sign is an argument, a glob or a
+keyword. One with a space, or any of `( ) > | , ;` in it, goes in quotes: `"{ny} {vf}"`.
+
+## Binding, and putting together
+
+Parentheses do two things.
+
+**`name(arguments)` binds**: the same thing with something settled.
+
+```text
+@filebot_tv = @filebot(TheTVDB "{n}/{n} - {s00e00} - {t}")     a processor and its arguments
++junk       = +cleanup(*.nfo *.txt)                            a step and its
+$download   = $movies(_download)                               a folder inside a folder
+^patient    = ^base(--quiet 10m)                               the preprocessor and its settings
+```
+
+A binding can be bound again, and the arguments add up: `@filebot_tv(--lang de)`.
+
+**`(parts)` puts a hopper together**, from things of different kinds:
+
+```text
+#tv = (^patient @filebot_tv +junk +notify FILEBOT_CPUS=2)
+```
+
+In this order: at most one `^`, exactly one `@`, any number of `+` in the order they run, and settings
+as `NAME=value`. An argument is the processor's and goes inside its parentheses; a setting is the
+hopper's and goes outside.
+
+A hopper's name is who it is: its history and its data are kept under it. So hoppers don't bind.
+
+## Processors and steps
+
+| Declared as | Is |
+|---|---|
+| `@filebot = filebot:v1.0` | the repository `filebot` of your processors' organization, at the tag `v1.0` |
+| `@filebot = filebot` | the same, at whatever its default branch holds. It works, with a warning |
+| `@mine = https://example.org/me/mine.git@v2` | any repository, by its address |
+| `@mine = /volume1/dev/mine` | a folder on the NAS |
+
+Steps are declared the same way: `+print = print:v1`. The organizations are two variables, `PROCESSORS`
+and `POSTPROCESSORS`, whose values are in the env file.
+
+hopper's own are there already:
+
+| | Does |
+|---|---|
+| `@move` | places files where its rules say, or as they arrived |
+| `@all` | places every file as it arrived |
+| `@none` | places nothing: every file is set aside |
+| `+delete` | deletes the originals |
+| `+cleanup` | deletes leftovers nobody wants |
+| `+notify` | sends a message |
+
+[hopper's documentation](https://github.com/yeroc03/hopper/blob/main/docs/builtins.md) has them in full.
+
+## Folders
+
+A folder is a path, or a folder inside another:
+
+```text
+$movies   = /volume2/movies              a share
+$download = $movies(_download)           /volume2/movies/_download
+$library  = <LIBRARY>                    a variable's value
+```
+
+Start from the share, and put the rest inside it. Files move between a hopper's folders by being
+renamed, so they have to be in one share, and this is how hop knows which.
+
+A folder can say how files are laid out in it, in `move`'s fields. Then only `@move` can fill it:
+
+```text
+$photos = $pictures(library/{mtime:%Y/%m}/{name})
+```
+
+## The preprocessor
+
+`^` is how a hopper takes work in: when files are ready, and how many make a job. There's one, `^base`,
+and you set what you want different:
+
+```hop
+stack music
+$music = /volume2/music
+$in    = $music(_download)
+$out   = $music(sorted)
+
+// an album arrives track by track: wait until it's whole
+^patient = ^base(--quiet 10m --stalled 2h)
+
+#music = (^patient @move)
+$in > #music > $out
+```
+
+| | Sets | Is |
+|---|---|---|
+| `--quiet 10m` | `HOPPER_QUIET_SECONDS` | how long the folder has to be still before a job starts |
+| `--stalled 2h` | `HOPPER_STALLED_MINUTES` | when an unfinished file stops holding up the rest |
+| `--scan 10s` | `HOPPER_SCAN_SECONDS` | how often the folder is looked at |
+| `--max-files 25` | `HOPPER_MAX_FILES` | the most files in a job |
+| `--staging copy` | `HOPPER_STAGING` | how a job gets its copies: `reflink`, `reflink-or-copy`, `copy` |
+| `--first-scan all` | `HOPPER_FIRST_SCAN` | what's there the first time: `now` counts it as seen, `all` as new |
+| `--temp-patterns "*.part"` | `HOPPER_TEMP_PATTERNS` | names of files still being written |
+
+A time always has its unit: `90s`, `10m`, `2h`.
+
+## The graph
+
+| | Means |
+|---|---|
+| `$in > #a` | `#a` watches `$in` |
+| `#a > $out` | what `#a` finishes goes to `$out` |
+| `#a 2> $aside` | what it couldn't place goes to `$aside` |
+| `#a \| #b` | what `#a` finishes is `#b`'s to take |
+| `#a 2\| #b` | what `#a` couldn't place is `#b`'s to try |
+
+As in a shell, `1>` is `>` and `1|` is `|`. A line can hold a whole pipeline:
+
+```text
+$in > #tv > $sorted 2| #anime > $sorted 2> $unsorted
+```
+
+- **The lines are facts, in any order.** They're put together by name, so a hopper's input, output and
+  leftovers can be on one line or on three.
+- **`>` with no folder to go to** is left out: a hopper's output is then `processed` and its leftovers
+  `_unprocessed`, beside the folder it watches.
+- **`|` or a folder?** Use `|` for a hand-over you'll never look at, and a folder for one you want to
+  browse. `|` also makes the taker delete what it takes, since nobody else would. With a folder of
+  your own between them, say `+delete` yourself.
+- **Several hoppers can fill one folder.** Name it: `#a > $staged`, `#b > $staged`, `$staged > #c`.
+- **No two hoppers watch one folder.** To give files to two of them, split.
+- **Several hoppers on one line**, for what they share: `#a, #b 2> $unsorted`.
+
+## Sorting and splitting
+
+`@move` takes globs, in front of the arrow. The first line that names a file takes it, and one
+that no line names is set aside.
+
+**Splitting** gives each kind of file to a hopper of its own:
+
+```text
+#split *.pdf          | #pdfs  > $output
+#split *.epub *.mobi  | #epubs > $output
+```
+
+**Sorting** puts each kind in a folder of its own, which has to be inside the hopper's output:
+
+```hop
+stack inbox
+$inbox  = /volume2/inbox
+$in     = $inbox(_download)
+$sorted = $inbox(sorted)
+$images = $sorted(images/{mtime:%Y/%m}/{name})
+$text   = $sorted(text)
+
+#sort = (@move)
+
+$in > #sort > $sorted
+#sort *.jpg *.heic > $images
+#sort *.txt *.md   > $text
+```
+
+Without fields, a folder keeps the layout the files arrived in.
+
+## Defaults
+
+`default` gives every hopper what it doesn't say itself. It can hold a preprocessor, an output and a
+folder for leftovers:
+
+```text
+default ^patient > $sorted 2> $unsorted
+```
+
+## Variables and secrets
+
+A variable is for what differs from one place to another:
+
+```text
+<MOVIES> = /volume2/movies            what it is, unless the env file says otherwise
+<INBOX>                               the env file has to say
+```
+
+Values are in the env file. **A secret is only ever there**: hoppers get everything in it, so a `.hop`
+needn't mention one.
+
+## What you never write
+
+hop works these out: the folders between hoppers joined by `|` (`.hopperstack/<stack>/<hopper>` in the
+share), mounts, data folders, container names, and the stack's web page.
+
+## When something's wrong
+
+| | Is | Then |
+|---|---|---|
+| **error** | it can't be read: a name nobody declared, a parenthesis never closed | nothing is written |
+| **problem** | it reads, but it won't work: two hoppers watching one folder | it's written, and hopper-yard won't deploy it |
+| **warning** | probably not what you meant: a glob that an earlier one always beats | |
+| **note** | worth knowing | |

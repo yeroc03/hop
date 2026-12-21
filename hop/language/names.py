@@ -13,7 +13,7 @@ A folder's place comes from its lineage, never from comparing strings: two
 folders are inside one another when they share a root and one's parts start
 the other's.
 
-hopper's own processors, @move and @none, and its one preprocessor, ^base,
+hopper's own processors, @move, @all and @none, and its one preprocessor, ^base,
 are declared before the file starts. A step that's never declared is one of
 hopper's own (+delete, +cleanup, +notify): its name is passed on as it is. A
 step declared from a source (+print = print:v1, +jellyfin = jellyfin:v1.0) is
@@ -23,7 +23,7 @@ A short name is written through its organization's stack variable: a
 processor's ${PROCESSORS}/filebot.git@v1, a postprocessor's
 ${POSTPROCESSORS}/print.git@v1. The file may declare either (with a default,
 or required); undeclared, it's taken as written, its value from the env file.
-With hopper-yard's catalog of processors at hand (find_processor), a
+With a catalog of processors at hand (find_processor), a
 processor's short name must be in it. What comes out is each one's source, the
 first word of its command in hopper's settings.
 """
@@ -33,6 +33,8 @@ import re
 from dataclasses import dataclass, field
 from typing import Callable
 
+from hopper.spec import contract
+
 from .. import blueprint
 from ..compose import project_name_problem
 from . import preprocessor
@@ -40,7 +42,7 @@ from .mistakes import HopError, Mistake, error_at
 from .parse import Assembly, Call, Declaration, Program
 from .tokens import Token
 
-BUILT_IN_PROCESSORS = ("move", "none")
+BUILT_IN_PROCESSORS = ("move", *contract.WHOLE)         # and all and none: a command in a word
 BUILT_IN = {"processor": BUILT_IN_PROCESSORS, "preprocessor": (preprocessor.BASE,)}
 SHORT_NAME = re.compile(r"(?P<name>[A-Za-z0-9._-]+)(:(?P<tag>[A-Za-z0-9._+-]+))?")
 
@@ -89,7 +91,7 @@ class Folder:
 @dataclass
 class Processor:
     name: str
-    kind: str                   # "move", "none" (hopper's own), "repo", "folder"
+    kind: str                   # "move", "all", "none" (hopper's own), "repo", "folder"
     source: str | None = None   # a repository's address (@ref), or a folder: HOPPER_PROCESS's first word
     pinned: bool = True
     arguments: list[str] = field(default_factory=list)
@@ -300,9 +302,16 @@ class Resolver:
         if isinstance(value, Token):
             return self.source(token.text, value)
         base = self.processor(value.name)
-        return Processor(token.text, base.kind, base.source, base.pinned,
-                      base.arguments + [argument.text for argument in value.arguments],
-                      base.line, base.origin)
+        return self.with_arguments(base, value, token.text)
+
+    @staticmethod
+    def with_arguments(base: Processor, used: Call, name: str) -> Processor:
+        """A processor with the arguments a call gives it, after the ones it has."""
+        if used.arguments and base.kind in contract.WHOLE:
+            does = "places every file as it arrived" if base.kind == contract.ALL else "places nothing"
+            raise error_at(f"@{base.kind} {does}, so it takes no arguments (@move takes them)", used.name)
+        return Processor(name, base.kind, base.source, base.pinned,
+                         base.arguments + [argument.text for argument in used.arguments], base.line, base.origin)
 
     def source(self, name: str, value: Token) -> Processor:
         """A processor's source: a short name (pinned with :tag), an address, or a folder."""
@@ -319,7 +328,7 @@ class Resolver:
         repository, tag = short["name"], short["tag"]
         if blueprint.PROCESSORS not in self.declared["variable"] and self.find_processor is not None \
                 and not self.find_processor(repository):
-            raise error_at(f"{text}: the catalog of processors (hopper-yard's {blueprint.PROCESSORS}) has "
+            raise error_at(f"{text}: the catalog of processors has "
                            f"no {repository}; check its name, or give its full address", value)
         address = self.in_organization(blueprint.PROCESSORS, repository, tag)
         return Processor(name, "repo", address, tag is not None, line=value.line)
@@ -392,9 +401,7 @@ class Resolver:
         if used.name.text not in self.processors and used.name.text not in self.declared["processor"]:
             raise error_at(f"{used.name.raw} is never declared", used.name)
         base = self.processor(used.name)
-        processor = Processor(base.name, base.kind, base.source, base.pinned,
-                        base.arguments + [argument.text for argument in used.arguments],
-                        base.line, base.origin)
+        processor = self.with_arguments(base, used, base.name)
         steps = [self.step(step.name) + [argument.text for argument in step.arguments] for step in parts.steps]
         tuned = self.tuned(parts.preprocessor) if parts.preprocessor is not None else None
         settings: dict[str, str] = {}
