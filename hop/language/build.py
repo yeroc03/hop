@@ -193,6 +193,9 @@ class Builder:
         hopper = self.stack.hopper(plan.name)
         processor = plan.hopper.processor
         output = plan.output
+        for step in plan.hopper.steps:
+            if step and step[0] == blueprint.CLASH_STEP:
+                self.as_hopper_reads(plan, "+clash", step[1:])
         if processor.kind != "move":
             if plan.rules:
                 self.problem(f"#{plan.name} runs @{processor.name}, not @move: glob lines are move's rules, "
@@ -206,11 +209,26 @@ class Builder:
         for rule in plan.rules:
             destination = self.destination(plan, rule)
             if destination is not None:
+                self.as_hopper_reads(plan, "rules", [destination], rule.folder.line if rule.folder else rule.line)
                 rules.append(blueprint.Rule(rule.globs, destination))
+        self.as_hopper_reads(plan, "rules", processor.arguments)
         rules += blueprint.move_rules(processor.arguments)
         if output is not None and output.template is not None:
+            self.as_hopper_reads(plan, "rules", [output.template], output.line)
             rules.append(blueprint.Rule([], output.template))
-        hopper.process = for_compose(blueprint.write_move("move", rules))
+        words = blueprint.write_move("move", rules)
+        self.as_hopper_reads(plan, "rules", blueprint.read_process(words).arguments)
+        hopper.process = for_compose(words)
+
+    def as_hopper_reads(self, plan: Plan, what: str, words: list[str], line: int | None = None) -> None:
+        """Raise an error at the line if hopper would refuse these rules (move's, or clash's)
+        and so not start: a field it hasn't, a rule without globs before others. Without a line,
+        it's the hopper's."""
+        try:
+            blueprint.parse_rules(words)
+        except blueprint.RuleError as error:
+            where = (line, None) if line is not None else (plan.hopper.line, plan.hopper.column)
+            raise self.fail(f"#{plan.name}'s {what}: {error}", *where) from None
 
     def destination(self, plan: Plan, rule) -> str | None:
         """Where a glob line sends its files, inside the hopper's output; None

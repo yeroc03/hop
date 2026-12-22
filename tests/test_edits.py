@@ -45,7 +45,7 @@ class NewStackTests(unittest.TestCase):
             stack = edits.new_stack("films", "films.yaml", setup)
             edits.add_hopper(stack, "movies", MOVIES, input=f"{MOVIES}/_download", setup=setup)
             text = write_stack(stack, setup)
-            self.assertIn("image: gitea.home.lan/hopper/hopper-web:latest\n", text)
+            self.assertIn("image: gitea.home.lan/hopper/hopper-stack:latest\n", text)
             self.assertIn("image: gitea.home.lan/hopper/hopper:latest\n", text)
             again = read_stack(text, "films.yaml")
             self.assertEqual((again.web_ui, [h.name for h in again.hoppers]), ("web-ui", ["movies"]))
@@ -53,7 +53,13 @@ class NewStackTests(unittest.TestCase):
 
     def test_no_registry_writes_the_images_built_here(self):
         self.assertIs(templates.with_registry(templates.DEFAULT_SETUP, " "), templates.DEFAULT_SETUP)
-        self.assertIn("image: hopper-web:latest\n", write_stack(edits.new_stack("films", "films.yaml")))
+        self.assertIn("image: hopper-stack:latest\n", write_stack(edits.new_stack("films", "films.yaml")))
+
+    def test_a_web_ui_by_its_old_name_is_still_one(self):
+        """Stacks written before hopper-stack had its name run hopper-web."""
+        text = write_stack(edits.new_stack("films", "films.yaml")).replace("hopper-stack:latest", "hopper-web:0.14.0")
+        self.assertEqual(read_stack(text, "films.yaml").web_ui, "web-ui")
+        self.assertEqual(templates.next_web_port([text]), 8381)
 
     def test_a_stack_name_compose_refuses(self):
         with self.assertRaises(EditError):

@@ -86,10 +86,13 @@ python3 -m hop tests/stacks/hop/tv.hop   # from a clone (needs yaml-edit)
 
 ## Where things stand
 
-Lifted out of hopper-yard 0.10.1 with its history (2026-12-21). hopper-yard still has a copy in its `hop/`: change
-things **here first**. It goes when hopper-yard takes this as a submodule (step 7 of repositories.md).
+Lifted out of hopper-yard 0.10.1 with its history (2026-12-21). hopper-yard has it as a submodule, `external/hop`,
+since its 0.11.0.
 
-Not done: a fan-in through an unnamed folder (`#a | #movies` and `#b | #movies`), which hop can't say and the printer
+`external/hopper` is at hopper's `v0.14.0`. hopper-yard checks that its own hopper is the same commit.
+
+Not done: `overlapping_globs` (`language/checks.py`) uses `fnmatch`, which isn't hopper's rule (`rules.match`): it
+misses `*.jpg` after `*.JPG`. Not a plain swap, since `a.nfo` after `/*.nfo` must stay quiet. A fan-in through an unnamed folder (`#a | #movies` and `#b | #movies`), which hop can't say and the printer
 notes; paths with spaces in a folder's declaration; captures in globs (hop.md, "Hopper changes it suggested").
 
 ## Conventions

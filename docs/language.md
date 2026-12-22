@@ -115,9 +115,19 @@ hopper's own are there already:
 | `@none` | places nothing: every file is set aside |
 | `+delete` | deletes the originals |
 | `+cleanup` | deletes leftovers nobody wants |
+| `+clash` | places a file whose name was taken under another, free one: `Film (1).mkv` |
 | `+notify` | sends a message |
 
 [hopper's documentation](https://github.com/yeroc03/hopper/blob/main/docs/builtins.md) has them in full.
+
+`+clash` takes rules like `@move`'s, matched on the name the file wanted, with a field for the number:
+
+```text
++alternates = +clash(*.mkv "{parent}/{stem}{num: - alt%d}{suffix}")
+```
+
+hop checks `@move`'s rules and `+clash`'s as hopper will. A field it hasn't got, `{nmae}`, is an error at
+the line that wrote it.
 
 ## Folders
 
@@ -165,6 +175,7 @@ $in > #music > $out
 | `--staging copy` | `HOPPER_STAGING` | how a job gets its copies: `reflink`, `reflink-or-copy`, `copy` |
 | `--first-scan all` | `HOPPER_FIRST_SCAN` | what's there the first time: `now` counts it as seen, `all` as new |
 | `--temp-patterns "*.part"` | `HOPPER_TEMP_PATTERNS` | names of files still being written |
+| `--hash greedy` | `HOPPER_HASH` | when files are hashed: `greedy` as they arrive, `lazy` when they're read anyway, `none` |
 
 A time always has its unit: `90s`, `10m`, `2h`.
 

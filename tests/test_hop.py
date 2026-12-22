@@ -45,7 +45,7 @@ def errors(text: str) -> list[str]:
     try:
         compiled(text)
     except HopError as error:
-        return [f"{e.line}:{e.column}: {e.message}" for e in error.errors]
+        return [f"{e.line}" + (f":{e.column}" if e.column else "") + f": {e.message}" for e in error.errors]
     raise AssertionError("it compiled")
 
 
@@ -334,7 +334,7 @@ class ErrorTests(unittest.TestCase):
 
     def test_a_required_variable_needs_a_value(self):
         self.assertError("stack s\n<NOPE>\n$r = <NOPE>\n$in = $r(in)\n#a = (@move)\n$in > #a\n",
-                         "2:None: <NOPE> is required, and stack.env gives it no value")
+                         "2: <NOPE> is required, and stack.env gives it no value")
 
 
 class PreprocessorTests(unittest.TestCase):
@@ -666,6 +666,30 @@ class WritingTests(unittest.TestCase):
         hopper = compiled(text).stack.hopper("date")
         self.assertEqual(hopper.words, ["move", "*.jpg", "{stem}_{mtime}{suffix}"])
         self.assertEqual(hopper.steps, [["delete"]])
+
+    def test_rules_hopper_would_refuse(self):
+        """move's rules and clash's, as hopper reads them: an error at the hopper's line."""
+        for text, said in (
+                ("#a = (@move(*.jpg {nmae}))\n$in > #a\n", "5:1: #a's rules: '{nmae}': no field {nmae}"),
+                ("#a = (@move)\n$in > #a > $out\n$x = $out(x/{nmae})\n#a *.jpg > $x\n", "7: #a's rules: 'x/{nmae}'"),
+                ("#a = (@move +clash(*.mkv {stem}{nmu}{suffix}))\n$in > #a\n",
+                 "5:1: #a's +clash: '{stem}{nmu}{suffix}': no field {nmu}"),
+                ("#a = (@move +clash(*.mkv {stem}{num:02}))\n$in > #a\n", "{num} needs one %d"),
+                ("+alt = +clash({stem}{num}{repeat}{suffix})\n#a = (@move +alt)\n$in > #a\n",
+                 "one {num} or {repeat} is enough")):
+            with self.subTest(text):
+                said_now = errors(HEAD + text)
+                self.assertEqual(len(said_now), 1, said_now)
+                self.assertIn(said, said_now[0])
+
+    def test_clash_is_one_of_hopper_s_own_steps(self):
+        text = HEAD + '#a = (@move +clash(*.mkv "{parent}/{stem}{num: - alt%d}{suffix}") +notify)\n$in > #a > $out\n'
+        done = compiled(text)
+        self.assertEqual(done.mistakes, [])
+        self.assertEqual(done.stack.hopper("a").steps,
+                         [["clash", "*.mkv", "{parent}/{stem}{num: - alt%d}{suffix}"], ["notify"]])
+        printed = print_hop(done.stack, compose=ComposeFile(done.text))
+        self.assertEqual(compiled(printed).text, done.text)
 
     def test_the_web_ui_takes_the_next_free_port(self):
         texts = [stack_text("hop/pdf.yaml"), stack_text("hop/tv.yaml").replace('"8380:8380"', '"8381:8380"')]

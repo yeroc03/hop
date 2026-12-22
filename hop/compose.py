@@ -259,7 +259,7 @@ def split_outside_variables(text: str, separator: str) -> list[str]:
 
 def image_name(image: str) -> str:
     """An image's name without registry, folders, tag or variables:
-    "${REGISTRY:-}hopper-web:${IMAGE_TAG:-latest}" -> "hopper-web"."""
+    "${REGISTRY:-}hopper-stack:${STACK_TAG:-latest}" -> "hopper-stack"."""
     plain = "".join(part for part in _without_variables(image))
     return plain.rsplit("/", 1)[-1].split(":", 1)[0].split("@", 1)[0]
 

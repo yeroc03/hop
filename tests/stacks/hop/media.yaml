@@ -3,7 +3,7 @@ name: media
 
 services:
   web-ui:
-    image: hopper-web:latest
+    image: hopper-stack:latest
     container_name: hopper-media-web-ui
     restart: unless-stopped        # no init: it handles docker stop itself
     command: ["--root", "/volume1/docker/hopper/media"]

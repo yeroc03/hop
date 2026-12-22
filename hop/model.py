@@ -287,7 +287,7 @@ class Stack:
     name: str | None = None             # compose's top-level name:, the stack's name
     file: str | None = None             # its compose file
     hoppers: list[Hopper] = field(default_factory=list)
-    web_ui: str | None = None           # the service running its web UI (hopper-web)
+    web_ui: str | None = None           # the service running its web UI (hopper-stack)
     other_services: list[str] = field(default_factory=list)   # kept as they are, not modelled
     source: str = ""                    # the file's text when read: saving changes only what differs
 

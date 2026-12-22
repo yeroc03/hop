@@ -3,7 +3,7 @@ name: tv-aside
 
 services:
   web-ui:
-    image: hopper-web:latest
+    image: hopper-stack:latest
     container_name: hopper-tv-aside-web-ui
     restart: unless-stopped        # no init: it handles docker stop itself
     command: ["--root", "/volume1/docker/hopper/tv-aside"]

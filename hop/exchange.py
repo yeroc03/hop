@@ -209,15 +209,16 @@ def _setup(setup: Setup, docker: Mapping[str, str]) -> Setup:
     image = docker.get("image")
     return replace(setup, hoppers_folder=docker.get("data") or setup.hoppers_folder,
                    env_file=docker.get("env_file") or setup.env_file, image=image or setup.image,
-                   web_image=_web_image(image) or setup.web_image if image else setup.web_image)
+                   web_image=_web_image(image, setup.web_image) if image else setup.web_image)
 
 
-def _web_image(image: str) -> str | None:
-    """The web UI's image beside a hopper's: from the same registry, with the same tag."""
+def _web_image(image: str, web_image: str) -> str:
+    """The web UI's image, from the registry the hoppers' image comes from. Its tag is its own:
+    hopper-stack is versioned apart from hopper."""
     if image_name(image) != blueprint.HOPPER_IMAGE:
-        return None
-    where, slash, last = image.rpartition("/")
-    return where + slash + blueprint.WEB_IMAGE + last.removeprefix(blueprint.HOPPER_IMAGE)
+        return web_image
+    where, slash, _ = image.rpartition("/")
+    return where + slash + web_image.rpartition("/")[2]
 
 
 def _add(compose: ComposeFile, hopper: contract.Hopper, stack: str, shares: list[str], setup: Setup) -> None:
