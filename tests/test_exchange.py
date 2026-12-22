@@ -192,7 +192,7 @@ class ToComposeTests(unittest.TestCase):
         compose = ComposeFile(to_compose(found))
         self.assertNotIn("APPRISE_URLS", compose.environment("a"))
         self.assertEqual(compose.environment("a")["PUID"], "1026")
-        self.assertEqual(compose.service("web-ui")["image"], "reg/hopper-web:0.12.1")    # one tag for both
+        self.assertEqual(compose.service("web-ui")["image"], "reg/hopper-stack:latest")  # its own, from that registry
         self.assertEqual(compose.service("web-ui")["env_file"], "prod.env")
 
     def test_code_in_a_folder_is_mounted_where_it_is(self):

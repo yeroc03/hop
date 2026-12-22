@@ -21,7 +21,7 @@ class Setup:
     """How new services are set up on this NAS."""
     hoppers_folder: str = "/volume1/docker/hopper"   # each hopper's data: <this>/<stack>/<hopper>/data
     image: str = "hopper:latest"
-    web_image: str = "hopper-web:latest"
+    web_image: str = "hopper-stack:latest"
     env_file: str = "stack.env"     # PUID, PGID, TZ and the stack's secrets, beside the compose file
     web_port: int = 8380            # the web UI's port on the NAS: one per stack
 
@@ -32,7 +32,7 @@ DEFAULT_SETUP = Setup()
 def with_registry(setup: Setup, registry: str) -> Setup:
     """The setup with new hoppers and web UIs pulled from a registry:
     "gitea.home.lan/hopper" -> image gitea.home.lan/hopper/hopper:latest and
-    gitea.home.lan/hopper/hopper-web:latest. Empty: the bare names, images
+    gitea.home.lan/hopper/hopper-stack:latest. Empty: the bare names, images
     built on this host. A scheme (http://) is dropped: Docker names have none."""
     prefix = registry.strip().split("://", 1)[-1].strip("/")
     if not prefix:
@@ -52,7 +52,7 @@ def next_web_port(texts: list[str], first: int = DEFAULT_SETUP.web_port) -> int:
         except Exception:                   # a file hopper-yard can't read takes no port
             continue
         for service in services:
-            if not isinstance(service, dict) or blueprint.WEB_IMAGE not in str(service.get("image") or ""):
+            if not isinstance(service, dict) or not any(name in str(service.get("image") or "") for name in blueprint.WEB_IMAGES):
                 continue
             for port in service.get("ports") or []:
                 parts = str(port).split(":")

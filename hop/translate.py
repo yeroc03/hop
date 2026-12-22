@@ -2,7 +2,7 @@
 
 read_stack turns the text into a Stack. A service is a hopper when its
 environment sets HOPPER_NAME, and the stack's web UI when it runs the
-hopper-web image; anything else is kept as it is, untouched.
+hopper-stack image (or hopper-web, its old name); anything else is kept as it is, untouched.
 
 write_stack goes the other way by changing, in the text the Stack was read
 from, only what differs: a setting hopper would now read differently, a
@@ -24,7 +24,7 @@ def read_stack(text: str, file: str | None = None) -> Stack:
         environment = compose.environment(service)
         if blueprint.NAME in environment:
             stack.hoppers.append(read_hopper(compose, service, environment))
-        elif image_name(compose.image(service)) == blueprint.WEB_IMAGE and stack.web_ui is None:
+        elif image_name(compose.image(service)) in blueprint.WEB_IMAGES and stack.web_ui is None:
             stack.web_ui = service
         else:
             stack.other_services.append(service)

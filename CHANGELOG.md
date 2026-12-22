@@ -1,5 +1,17 @@
 # Changes
 
+## 0.2.0
+
+On hopper 0.14.0.
+
+- **`+clash`**, hopper's new step: a file whose name was taken goes in under another, free one.
+- **`@move`'s rules and `+clash`'s are checked as hopper reads them.** A field it hasn't got (`{nmae}`) was
+  compiled without a word, and the hopper then refused to start. Now it's an error at the line that wrote it.
+- **`^base(--hash greedy)`**, from hopper 0.13.0.
+- **The web UI is `hopper-stack`** in a new stack, from its own repository. A stack whose web UI is still
+  `hopper-web` is read as before. Written from JSON, the web UI's image comes from the hoppers' registry, with
+  its own tag: hopper-stack is versioned apart from hopper now.
+
 ## 0.1.0
 
 hop's own repository. It was part of hopper-yard until now, as its compiler for `.hop` files and what

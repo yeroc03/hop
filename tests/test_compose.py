@@ -140,7 +140,7 @@ class NameAndServiceTests(unittest.TestCase):
 class SmallHelperTests(unittest.TestCase):
 
     def test_image_names(self):
-        self.assertEqual(image_name("${REGISTRY:-}hopper-web:${IMAGE_TAG:-latest}"), "hopper-web")
+        self.assertEqual(image_name("${REGISTRY:-}hopper-stack:${STACK_TAG:-latest}"), "hopper-stack")
         self.assertEqual(image_name("gitea.home.lan:3000/doug/hopper:0.7"), "hopper")
         self.assertEqual(image_name("hopper-web:latest"), "hopper-web")
         self.assertEqual(image_name(""), "")

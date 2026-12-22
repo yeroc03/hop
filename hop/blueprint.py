@@ -13,6 +13,7 @@ import re
 from typing import Mapping
 
 from hopper.spec import contract, folders, move, settings
+from hopper.spec import rules as hopper_rules
 from hopper.spec.contract import ContractError
 
 # The settings hop reads and writes: the seven that give a hopper its
@@ -36,7 +37,8 @@ DOCKER_SOCKET = "/var/run/docker.sock"
 
 # The images hopper ships: a hopper, and a group's web UI.
 HOPPER_IMAGE = "hopper"
-WEB_IMAGE = "hopper-web"
+WEB_IMAGE = "hopper-stack"         # the stack's web UI (github.com/yeroc03/hopper-stack)
+WEB_IMAGES = (WEB_IMAGE, "hopper-web")     # and what it was called until hopper 0.15.0
 
 # Where the stack's processors and postprocessors are: two stack variables, each a
 # Gitea organization's address (PROCESSORS=http://gitea.home.lan/hopper-processor),
@@ -100,6 +102,8 @@ NONE = contract.NONE
 Rule, move_rules, write_move = move.Rule, move.rules, move.write
 is_template, chosen_branches, named_branches = move.is_template, move.chosen_branches, move.branches
 DEFAULT_TEMPLATE = move.DEFAULT_TEMPLATE    # where move puts a file no destination names
+parse_rules, RuleError = hopper_rules.parse, hopper_rules.RuleError       # the rules checked, as hopper reads them
+CLASH_STEP = "clash"            # places a clash under another name, by rules like move's
 
 
 def fill_in_defaults(given: Mapping[str, str | None]) -> dict[str, str]:
