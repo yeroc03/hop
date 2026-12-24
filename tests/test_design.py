@@ -316,6 +316,10 @@ class CrossingTests(unittest.TestCase):
         self.assertIn("- /volume2/books:/volume2/books\n", found.text)
         self.assertEqual(found.text.count("/volume2/books/"), 2)
 
+    def test_a_share_is_mounted_as_it_s_written(self):
+        found = compile_hop("stack s\n$x = //nas/share\n$in = $x(in)\n#a = (@move)\n$in > #a\n", "s.hop")
+        self.assertIn("- //nas/share://nas/share\n", found.text)
+
     def test_printed_and_compiled_again_it_s_the_same(self):
         found = self.compiled("#a = (@move)", "$in > #a > $out")
         printed = print_hop(read_stack(found.text), "s.yaml", ComposeFile(found.text))

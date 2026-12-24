@@ -13,6 +13,7 @@ dynamic = ["version"]
 # package called hopper, which pip would install instead if this one weren't there.
 dependencies = [
     "yaml-edit==0.2.1",             # edits YAML in place, keeping every other byte (pinned: it's young)
+    "networkx>=3.4",                # what hopper's graph of a stack is made of (hopper.spec.graph)
 ]
 
 [project.urls]

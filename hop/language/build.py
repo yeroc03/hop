@@ -63,7 +63,7 @@ def add(stack: Stack, item: dict[str, Any], roots: list[str], as_compose: dict[s
     if is_fed:
         aside = aside or folders.beside(watched, folders.UNPROCESSED)
         workspace = workspace or folders.beside(watched, folders.default_workspace(item["name"]))
-    if len({folders.share(root) for root in roots}) == 1 and folders.share(roots[0]):
+    if len(roots) > 1 and len({folders.share(root) for root in roots}) == 1 and folders.share(roots[0]):
         roots = [os.path.commonpath(roots)]                 # two folders of one share: files are renamed between them
     steps = item.get("postprocess", [])
     hopper = edits.add_hopper(stack, item["name"], text(roots[0]), setup=setup)

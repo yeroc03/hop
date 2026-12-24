@@ -1,11 +1,5 @@
-"""Drawing: how a stack's hoppers join, for other programs to draw or to look at.
-
-``graph`` is the stack as data: its hoppers, the links between them, and the folders
-they use. Nothing else in a stack says how it's joined up: it's worked out from the
-hoppers' folders and move's rules (``hopper.spec.graph``), as hopper-yard's board is.
-
-``mermaid`` is that as a Mermaid diagram, which GitHub, Gitea and many editors draw where
-they find it in a page of Markdown:
+"""Drawing: a stack as a Mermaid diagram, which GitHub, Gitea and many editors draw where they
+find one in a page of Markdown. It's the stack's graph (hopper.spec.graph), walked:
 
     [\\ a hopper /]       with what it runs under its name
     [( a folder )]       a folder between two hoppers isn't drawn, only the line
@@ -16,65 +10,41 @@ from __future__ import annotations
 
 import re
 from pathlib import PurePosixPath
-from typing import Any, Mapping
+from typing import Mapping
 
-from hopper.spec import folders, move
-from hopper.spec.old_graph import tidy
+from hopper.spec import contract, folders, graph
+from hopper.spec.design import Design
+from hopper.spec.graph import UNPROCESSED, Graph
 
 from .language.checks import resolved_copy
 from .model import Hopper, Stack
 
-GRAPH = 1                               # this form's version, which also tells it from a stack
-
-
-def graph(stack: Stack, values: Mapping[str, str] | None = None) -> dict[str, Any]:
-    """The stack's hoppers, links and folders, ready for JSON. values fill in the compose
-    variables in its folders; one that has none stays as it's written."""
-    stack = resolved_copy(stack, dict(values or {}))
-    hoppers = {hopper.label: hopper for hopper in stack.hoppers}
-    found = stack.graph()
-    return {
-        "graph": GRAPH,
-        "stack": stack.name,
-        "hoppers": [{"name": name, "runs": _runs(hopper), "input": _text(hopper.input_folder),
-                     "output": _text(hopper.output_folder), "unprocessed": _text(hopper.unprocessed_folder)}
-                    for name, hopper in hoppers.items()],
-        "links": [{"from": edge.feeder, "to": edge.taker, "kind": edge.kind,
-                   "folder": tidy(str(hoppers[edge.taker].input_folder)),
-                   **({"files": _files(hoppers[edge.feeder], edge.within)} if edge.within else {})}
-                  for edge in found.edges],
-        "folders": [{"path": folder.path, "watched_by": folder.watched_by, "filled_by": folder.filled_by,
-                     "set_aside_by": folder.set_aside_by} for folder in found.folders.values()],
-    }
-
-
-def _text(path: PurePosixPath | None) -> str | None:
-    return str(path) if path else None
-
-
-def _runs(hopper: Hopper) -> str:
-    """What it runs, in a word: move, filebot."""
-    command = hopper.command
-    return command.name if command else (hopper.process or "?").split()[0]
-
-
-def _files(feeder: Hopper, branch: str) -> list[str]:
-    """Which files a splitter puts in one of its folders: its rules' globs. All of them (*) for
-    a rule without any; none known for a processor that isn't move."""
-    if feeder.runs not in ("built-in", "unchosen"):
-        return []
-    found = []
-    for rule in move.rules(feeder.arguments):
-        if move.reaches([*rule.globs, rule.destination or move.DEFAULT_TEMPLATE], branch):
-            found += [glob for glob in rule.globs or ["*"] if glob not in found]
-    return found
-
-
-# -- the diagram ---------------------------------------------------------------------------------
-
 # What would end a label or be read as something else in it: quotes, HTML, Mermaid's own #42; and,
 # at the start, what Markdown takes for a list ("* and more").
 MARKS = re.compile(r"""["<>&#`]|^[-+*](?=\s|$)|^\d(?=\d*[.)]\s)""")
+
+
+def mermaid(found: Graph) -> str:
+    """A stack's graph as a Mermaid flowchart."""
+    places = [node for node, at in found.nodes(data=True) if at["kind"] == "folder" and folders.chain(node) is None]
+    called = {place: f"f{number}" for number, place in enumerate(places, 1)}
+    called |= {graph.hopper_id(name): f"h{number}" for number, name in enumerate(graph.hoppers(found), 1)}
+
+    lines = ["flowchart LR"]
+    lines += [f"  {called[place]}[({quoted(name)})]" for place, name in _short(places).items()]
+    for name in graph.hoppers(found):
+        label = quoted(name)[:-1] + "<br>" + quoted(graph.runs(found, name).name)[1:]
+        lines.append(f"  {called[graph.hopper_id(name)]}[\\{label}/]")
+    for place in places:
+        lines += [f"  {called[place]} --> {called[taker]}" for taker in found.successors(place)]
+    for name in graph.hoppers(found):
+        ways = found.out_edges(graph.hopper_id(name), data=True)
+        for me, folder, line in sorted(ways, key=lambda way: way[2]["exit"] == UNPROCESSED):    # those last
+            arrow = "-.->" if line["exit"] == UNPROCESSED else \
+                f"-- {quoted(' '.join(line['files']))} -->" if line.get("files") else "-->"
+            ends = [folder] if folder in called else found.successors(folder)       # straight to who takes from it
+            lines += [f"  {called[me]} {arrow} {called[end]}" for end in ends]
+    return "\n".join(lines) + "\n"
 
 
 def quoted(text: str) -> str:
@@ -82,40 +52,28 @@ def quoted(text: str) -> str:
     return '"' + MARKS.sub(lambda mark: f"#{ord(mark.group())};", " ".join(text.split())) + '"'
 
 
-def mermaid(found: Mapping[str, Any]) -> str:
-    """A graph (``graph``'s) as a Mermaid flowchart."""
-    hoppers = {hopper["name"]: f"h{number}" for number, hopper in enumerate(found["hoppers"], 1)}
-    drawn = [folder for folder in found["folders"] if folders.chain(folder["path"]) is None]
-    places = {folder["path"]: f"f{number}" for number, folder in enumerate(drawn, 1)}
-    names = _short([folder["path"] for folder in drawn])
-
-    lines = ["flowchart LR"]
-    lines += [f"  {places[path]}[({quoted(name)})]" for path, name in names.items()]
-    lines += [f"  {hoppers[hopper['name']]}[\\{quoted(hopper['name'])[:-1]}<br>{quoted(hopper['runs'])[1:]}/]"
-              for hopper in found["hoppers"]]
-    for folder in drawn:
-        lines += [f"  {places[folder['path']]} --> {hoppers[name]}" for name in folder["watched_by"]]
-    for hopper in found["hoppers"]:
-        me = hoppers[hopper["name"]]
-        for link in found["links"]:
-            if link["from"] != hopper["name"] or link["folder"] in places:
-                continue                                    # a folder that's drawn has lines of its own
-            line = "-.->" if link["kind"] == "unprocessed" else "-->"
-            files = f"-- {quoted(' '.join(link['files']))} -->" if link.get("files") else line
-            lines.append(f"  {me} {files} {hoppers[link['to']]}")
-        for folder in drawn:
-            inside = folder["path"] != hopper["output"]
-            if hopper["name"] in folder["filled_by"]:
-                files = next((link["files"] for link in found["links"] if inside and link["from"] == hopper["name"]
-                              and link["folder"] == folder["path"] and link.get("files")), None)
-                lines.append(f"  {me} " + (f"-- {quoted(' '.join(files))} -->" if files else "-->")
-                             + f" {places[folder['path']]}")
-            if hopper["name"] in folder["set_aside_by"]:
-                lines.append(f"  {me} -.-> {places[folder['path']]}")
-    return "\n".join(lines) + "\n"
-
-
 def _short(paths: list[str]) -> dict[str, str]:
     """What to call each folder: movies/_download, or all of its path when two end alike."""
     names = {path: "/".join(PurePosixPath(path).parts[-2:]).replace("//", "/") for path in paths}
     return {path: name if list(names.values()).count(name) == 1 else path for path, name in names.items()}
+
+
+# -- until a compose file is read into a .stack ------------------------------------------------------
+
+def of_compose(stack: Stack, values: Mapping[str, str]) -> Graph:
+    """The graph of a compose file's stack, good enough to draw: each hopper's folders and what it runs.
+    values fill in its folders; one that has none stays as it's written."""
+    stack = resolved_copy(stack, dict(values))
+    return graph.to_graph(Design(stack.name or "", tuple(map(_item, stack.hoppers))))
+
+
+def _item(hopper: Hopper) -> dict:
+    command = hopper.command
+    if command is None:                                     # hopper would refuse it: drawn by its first word
+        runs = {"kind": contract.PATH, "location": (hopper.process or "?").split()[0]}
+    else:
+        kind = command.source.kind
+        runs = {"kind": kind, "name" if kind == contract.STANDARD else "location": str(command.source),
+                "arguments": list(command.arguments)}
+    places = {"input": hopper.input_folder, "output": hopper.output_folder, "unprocessed": hopper.unprocessed_folder}
+    return {"name": hopper.label, "process": runs, **{key: str(path) for key, path in places.items() if path}}

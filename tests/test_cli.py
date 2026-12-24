@@ -44,7 +44,7 @@ class Case(unittest.TestCase):
 class FormatTests(Case):
     def test_the_extension_says_which(self):
         for name, expected in (("a.hop", "hop"), ("a.yaml", "compose"), ("a.yml", "compose"), ("a.json", "json"),
-                               ("a.graph.json", "graph"), ("a.mmd", "mermaid"), ("a.mermaid", "mermaid"),
+                               ("a.graph", "graph"), ("a.mmd", "mermaid"), ("a.mermaid", "mermaid"),
                                ("A.HOP", "hop"), ("a.stack", "stack"), ("a.txt", None), ("compose", None)):
             self.assertEqual(format_of(name), expected, name)
 
@@ -107,15 +107,31 @@ class ConvertingTests(Case):
                         at = to
                     self.assertEqual(does(at), expected)
 
-    def test_a_graph_and_a_diagram(self):
-        found = json.loads(self.good(self.folder / "pdf.hop", "-t", "graph"))
-        self.assertEqual([link["to"] for link in found["links"]], ["convert", "pdfs"])
-        self.good(self.folder / "pdf.yaml", "-o", self.folder / "pdf.mmd")
+    def test_a_graph(self):
+        """The same lines whatever it's made of. A .hop's and a .stack's hoppers keep their variables."""
+        def lines(found):
+            return sorted((edge["source"], edge["target"], edge.get("exit"), edge.get("files")) for edge in found["edges"])
+        self.good(self.folder / "pdf.hop", self.folder / "pdf.stack")
+        self.good(self.folder / "pdf.hop", self.folder / "pdf.json")
+        self.good(self.folder / "pdf.stack", self.folder / "pdf.graph")
+        found = json.loads((self.folder / "pdf.graph").read_text())
+        self.assertIn(("#split", "/volume2/books/.hopperstack/pdf/pdfs", "output", ["*.pdf"]), lines(found))
+        self.assertIn("${PROCESSORS}/pdf_printer.git", json.dumps(found["graph"]["hoppers"]))
+        for name in ("pdf.hop", "pdf.json", "pdf.yaml"):
+            self.assertEqual(lines(json.loads(self.good(self.folder / name, "-t", "graph"))), lines(found), name)
+
+    def test_a_diagram(self):
+        self.good(self.folder / "pdf.yaml", self.folder / "pdf.mmd")
         self.assertTrue((self.folder / "pdf.mmd").read_text().startswith("flowchart LR\n"))
-        self.good(self.folder / "pdf.hop", "-o", self.folder / "pdf.json")
-        self.assertEqual(json.loads(self.good(self.folder / "pdf.json", "-t", "graph")), {
-            **found, "hoppers": sorted(found["hoppers"], key=lambda hopper: hopper["name"]),
-            "folders": mock.ANY})
+        self.good(self.folder / "pdf.hop", self.folder / "pdf.stack")
+        self.assertEqual(self.good(self.folder / "pdf.stack", "-t", "mermaid").count("pdf_printer"), 1)
+
+    def test_a_stack_s_problems_are_said_too(self):
+        (self.folder / "two.stack").write_text(json.dumps({"format": 1, "stack": "two", "variables": {"R": "/volume2/r"}, "hoppers": [
+            {"name": "a", "input": "${R}/in", "output": "${R}/a"}, {"name": "b", "input": "${R}/in", "output": "${R}/b"}]}))
+        status, _, err = self.hop(self.folder / "two.stack", "-t", "json")
+        self.assertEqual(status, 1)
+        self.assertIn("two.stack: problem: a and b all watch /volume2/r/in", err)
 
     def test_piped(self):
         text = (self.folder / "tv.hop").read_text()
@@ -170,18 +186,22 @@ class RefusingTests(Case):
     def test_what_can_t_be_read_or_written(self):
         (self.folder / "a.txt").write_text("name: x\n")
         (self.folder / "odd.json").write_text('{"format": 1, "stack": "s", "hoppers": [{"nmae": "a"}]}')
-        (self.folder / "g.json").write_text(self.good(self.folder / "tv.hop", "-t", "graph"))
+        self.good(self.folder / "tv.hop", self.folder / "tv.graph")
+        shutil.copy(self.folder / "tv.graph", self.folder / "g.json")
         (self.folder / "broken.yaml").write_text("a: [")
+        self.good(self.folder / "pdf.hop", self.folder / "pdf.mmd")
         self.good(self.folder / "tv.hop", self.folder / "tv.stack")
         for arguments, said in (
                 ((self.folder / "none.hop",), "none.hop: No such file"),
                 ((self.folder / "tv.hop", "-o", self.folder / "x.txt"), "x.txt: can't tell the format"),
                 ((self.folder / "odd.json",), "odd.json: hopper 1: 'nmae' isn't something it has (did you mean name?)"),
-                ((self.folder / "g.json",), "g.json: it's a graph, which only says how the hoppers join"),
+                ((self.folder / "tv.graph",), "tv.graph: a .graph is only written: it's made from a .stack, which says the same"),
+                ((self.folder / "g.json",), "g.json: a .graph is only written"),
+                ((self.folder / "pdf.mmd", "-t", "json"), "pdf.mmd: a diagram is only written"),
                 ((self.folder / "broken.yaml",), "broken.yaml: not YAML that compose could read"),
                 ((self.folder / "tv.hop", "-f", "graph"), "invalid choice"),
                 ((self.folder / "tv.yaml", "-t", "stack"), "a .stack can't be made of a compose file yet"),
-                ((self.folder / "tv.stack", "-t", "compose"), "only a .json can be made of a .stack yet"),
+                ((self.folder / "tv.stack", "-t", "compose"), "a .stack can't be made into a compose file or a .hop yet"),
                 ((self.folder / "tv.hop", self.folder / "x.yaml", "-o", self.folder / "y.yaml"), "not both"),
                 ((self.folder / "tv.hop", "--env-file", self.folder / "no.env"), "no.env: No such file"),
                 (("-",), "-: there's nothing in it")):

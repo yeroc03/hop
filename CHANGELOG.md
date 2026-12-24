@@ -4,7 +4,7 @@
 
 - **A `.hop` compiles straight to a `.stack`** (hopper 0.16.0's form of a stack as it's designed): `hop movies.hop
   movies.stack`. Variables stay variables, and it says only what the `.hop` says. It needs no env file. `hop
-  movies.stack movies.json` resolves one with the env file's values. The other forms can't be made of a `.stack` yet
+  movies.stack movies.json` resolves one with the env file's values. A compose file can't be made of a `.stack` yet
   ([the forms](docs/formats.md#the-stack-in-the-middle)).
 - `hop FROM TO` is enough: `hop movies.hop movies.yaml`. `-o` still works.
 - `hop.stack.Stack`, for Python: a stack and its env file, with `open`, `only`, `to_stack`, `to_json` and `save`.
@@ -15,7 +15,16 @@
 - `${NAME}` in an argument is the variable, when the `.hop` declares `<NAME>`. It was text.
 - JSON made of a `.hop` no longer says which image and data folder hop would have written in a compose file: a `.hop`
   doesn't say them.
-- hopper is taken up at 0.16.0.
+- **What's wrong with a stack is asked of its graph** (`hop.rules`), for a `.hop`, a `.json` and now a `.stack` too. The
+  messages are the ones there were. A hopper with no input is no longer said to leave what it feeds without files.
+- **A pipeline can go from one share to another.** It was always a problem. Now it goes by the `--staging` of the
+  hopper where it crosses: `reflink` is a problem, `reflink-or-copy` (the default) a warning, `copy` nothing. hop puts
+  that hopper's workspace and unprocessed folder on its output's side, without which it wouldn't start. Two folders of
+  one share, declared apart, are one share and one mount.
+- **A `.graph`** in place of `.graph.json`: networkx's own form, with the hoppers whole and the files a splitter sends
+  each way. A `.graph` and a diagram can be made of a `.stack`. A diagram also shows the folders nothing uses.
+- hop needs [networkx](https://networkx.org) (3.4 or newer), for hopper's graph of a stack.
+- hopper is taken up at 0.17.0.
 - A hopper that splits files into others (`#split *.pdf | #pdfs`) with nothing feeding it is a problem, as any
   hopper without an input is. hop crashed.
 - `env` takes a plain file's name. A glob crashed hop, and `{a}` or `"a #b"` wrote a compose file that named
