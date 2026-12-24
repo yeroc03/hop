@@ -31,6 +31,7 @@ from .. import blueprint, edits
 from ..edits import EditError
 from ..model import Mount, Stack
 from ..templates import DEFAULT_SETUP, Setup
+from ..variables import for_compose
 from . import preprocessor
 from .facts import Facts, Plan
 from .mistakes import HopError, Mistake
@@ -47,17 +48,6 @@ class Built:
     stack: Stack
     settings: dict[str, dict[str, str]]         # each hopper's other settings, phase 5
     mistakes: list[Mistake] = field(default_factory=list)
-
-
-def for_compose(text: str) -> str:
-    """A value with every $ doubled, so compose passes it on as written: the
-    last thing done to an argument, after it's quoted for hopper."""
-    return text.replace("$", "$$")
-
-
-def as_typed(text: str) -> str:
-    """for_compose, undone: a value from a compose file as the .hop has it."""
-    return text.replace("$$", "$")
 
 
 def command(words: list[str]) -> str:

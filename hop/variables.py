@@ -10,7 +10,8 @@ A default can hold variables of its own. ``fill`` gives the text compose would u
 ``fill_known`` as much of it as the values say.
 ``refer`` is for a text that will be passed around: a variable that has a value keeps its
 name there, since nobody can tell from outside which ones are secrets. ``read_env`` reads
-an env file, where they come from.
+an env file, where they come from. ``for_compose`` is for a text of our own that compose has
+to pass on as it is, and ``as_typed`` takes it back.
 """
 from __future__ import annotations
 
@@ -117,6 +118,17 @@ def _text(text: str, values: Mapping[str, str], known: Callable[[Variable], str]
         else:
             found.append(missing(part))
     return "".join(found)
+
+
+def for_compose(text: str) -> str:
+    """A value with every $ doubled, so compose passes it on as written: the
+    last thing done to an argument, after it's quoted for hopper."""
+    return text.replace("$", "$$")
+
+
+def as_typed(text: str) -> str:
+    """for_compose, undone: a value from a compose file as the .hop has it."""
+    return text.replace("$$", "$")
 
 
 # -- env files ---------------------------------------------------------------------------------

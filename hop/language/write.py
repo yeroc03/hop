@@ -19,7 +19,8 @@ from ..compose import ComposeFile
 from ..model import Hopper, Mount, Stack
 from ..templates import Setup
 from ..translate import read_stack, write_stack
-from .build import Built, as_typed, build, for_compose
+from ..variables import as_typed, for_compose
+from .build import Built, build
 from .facts import gather
 from .mistakes import HopError, Mistake
 from .names import resolve

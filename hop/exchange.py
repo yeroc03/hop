@@ -27,11 +27,10 @@ from hopper.spec.contract import ContractError
 
 from . import blueprint, edits, templates
 from .compose import ComposeError, ComposeFile, image_name, project_name_problem
-from .language.build import for_compose
 from .language.checks import read_values
 from .model import Hopper, Mount, without_trailing_slash
 from .templates import DEFAULT_SETUP, Setup
-from .variables import Unset, fill, names, parts, refer
+from .variables import Unset, fill, for_compose, names, parts, refer
 
 DOT_ENV = ".env"                                    # fills in compose's variables; no container reads it
 PLAIN = ("PUID", "PGID", "TZ")                      # what a hopper reads from its env file, no secret

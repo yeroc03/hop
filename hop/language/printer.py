@@ -38,8 +38,8 @@ from hopper.spec.graph import UNPROCESSED, Edge, Graph
 from .. import blueprint, variables
 from ..compose import ComposeFile
 from ..model import Hopper, Stack
+from ..variables import as_typed
 from . import preprocessor
-from .build import as_typed
 from .mistakes import HopError
 from .parse import SETTING
 from .tokens import tokens
