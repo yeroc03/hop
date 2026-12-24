@@ -47,8 +47,16 @@ A file has three parts, and this order reads best, though only the first line ha
 2. **the declarations**: `something = what it is`, in any order.
 3. **the graph**: arrows between names.
 
-A comment is a whole line starting with `//`. Nothing after code on a line is a comment, so a `//` in an
-address is safe. Statements end with the line, or with `;`.
+A comment is `//` and a space, on a line of its own or after something. The rest of the line is ignored:
+
+```text
+$letters > #envelope > $mailed      // the originals go, once they're in mailed
+```
+
+The space is what makes it one, so a path (`//nas/share`) or an address (`https://...`) is safe. In parentheses
+`//` is never a comment: what's in there belongs to the processor, and jq, for one, has a `//` of its own.
+
+Statements end with the line, or with `;`.
 
 ## The signs
 
@@ -74,10 +82,10 @@ Parentheses do two things.
 **`name(arguments)` binds**: the same thing with something settled.
 
 ```text
-@filebot_tv = @filebot(TheTVDB "{n}/{n} - {s00e00} - {t}")     a processor and its arguments
-+junk       = +cleanup(*.nfo *.txt)                            a step and its
-$download   = $movies(_download)                               a folder inside a folder
-^patient    = ^base(--quiet 10m)                               the preprocessor and its settings
+@filebot_tv = @filebot(TheTVDB "{n}/{n} - {s00e00} - {t}")     // a processor and its arguments
++junk       = +cleanup(*.nfo *.txt)                            // a step and its
+$download   = $movies(_download)                               // a folder inside a folder
+^patient    = ^base(--quiet 10m)                               // the preprocessor and its settings
 ```
 
 A binding can be bound again, and the arguments add up: `@filebot_tv(--lang de)`.
@@ -134,9 +142,9 @@ the line that wrote it.
 A folder is a path, or a folder inside another:
 
 ```text
-$movies   = /volume2/movies              a share
-$download = $movies(_download)           /volume2/movies/_download
-$library  = <LIBRARY>                    a variable's value
+$movies   = /volume2/movies              // a share
+$download = $movies(_download)           // /volume2/movies/_download
+$library  = <LIBRARY>                    // a variable's value
 ```
 
 Start from the share, and put the rest inside it. Files move between a hopper's folders by being
@@ -251,8 +259,8 @@ default ^patient > $sorted 2> $unsorted
 A variable is for what differs from one place to another:
 
 ```text
-<MOVIES> = /volume2/movies            what it is, unless the env file says otherwise
-<INBOX>                               the env file has to say
+<MOVIES> = /volume2/movies            // what it is, unless the env file says otherwise
+<INBOX>                               // the env file has to say
 ```
 
 Values are in the env file. **A secret is only ever there**: hoppers get everything in it, so a `.hop`

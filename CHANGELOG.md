@@ -1,5 +1,11 @@
 # Changes
 
+## 0.3.0
+
+- **A comment can follow code**: `// ` (two slashes and a space) and the rest of the line, anywhere but in
+  parentheses. Before, only a whole line could be one. A path (`//nas/share`) and an address are read as they
+  were. One that forgot its space (`//note`) is an error that says so.
+
 ## 0.2.0
 
 On hopper 0.14.0.
