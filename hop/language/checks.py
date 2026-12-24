@@ -24,14 +24,11 @@ import re
 from fnmatch import fnmatchcase
 from pathlib import Path
 
-from .. import checks
+from .. import checks, variables
 from ..model import Mount, Stack
-from ..variables import read_env
-from .facts import Facts
+from .facts import Facts, Rule
 from .mistakes import Mistake
 from .names import Names
-
-VARIABLE = re.compile(r"\$\{(?P<name>[A-Za-z_][A-Za-z0-9_]*)(?:(?P<how>:?[-?])(?P<default>[^}]*))?\}")
 
 
 def check(stack: Stack, names: Names, facts: Facts, values: dict[str, str]) -> list[Mistake]:
@@ -49,35 +46,20 @@ def read_values(paths: list[Path]) -> dict[str, str]:
     values: dict[str, str] = {}
     for path in paths:
         try:
-            values |= read_env(path.read_text(errors="replace"), values)
+            values |= variables.read_env(path.read_text(errors="replace"), values)
         except OSError:
             continue
     return values
-
-
-def fill_in(text: str | None, values: dict[str, str]) -> str | None:
-    """${NAME:-default} and ${NAME:?} filled in, as compose would."""
-    if text is None:
-        return None
-
-    def one(match: re.Match) -> str:
-        value = values.get(match["name"])
-        how = match["how"] or ""
-        if how in (":-", "-"):
-            if value is None or (how == ":-" and value == ""):
-                return match["default"]
-            return value
-        return value if value else match.group(0)
-
-    return VARIABLE.sub(one, text)
 
 
 def resolved_copy(stack: Stack, values: dict[str, str]) -> Stack:
     resolved = copy.deepcopy(stack)
     for hopper in resolved.hoppers:
         for setting in ("input", "output", "unprocessed", "workspace"):
-            setattr(hopper, setting, fill_in(getattr(hopper, setting), values))
-        hopper.mounts = [Mount(fill_in(m.source, values), fill_in(m.target, values)) for m in hopper.mounts]
+            path = getattr(hopper, setting)
+            setattr(hopper, setting, path and variables.fill_known(path, values))
+        hopper.mounts = [Mount(variables.fill_known(m.source, values), variables.fill_known(m.target, values))
+                         for m in hopper.mounts]
     return resolved
 
 
@@ -91,7 +73,7 @@ class SourceMap:
                         for name, plan in facts.plans.items()}
         self.paths: dict[str, tuple[str, int]] = {}
         for folder in names.folders.values():
-            for path in (fill_in(folder.path, values), folder.path):
+            for path in (variables.fill_known(folder.path, values), folder.path):
                 self.paths.setdefault(path, (folder.name, folder.line))
 
     def line(self, problem: checks.Problem) -> int | None:
@@ -113,24 +95,31 @@ class SourceMap:
 # -- .hop's own -----------------------------------------------------------------------------------
 
 def overlapping_globs(facts: Facts) -> list[Mistake]:
-    """A glob a former rule's glob takes first can never match (the first match wins)."""
+    """A glob a former rule's glob takes first can never match (the first match wins). Said
+    once a line."""
     found = []
     for plan in facts.plans.values():
         if plan.hopper.processor.kind != "move":
             continue
-        for later_index, later in enumerate(plan.rules):
-            for glob in later.globs:
-                for former in plan.rules[:later_index]:
-                    taking = next((g for g in former.globs if fnmatchcase(glob, g)), None)
-                    if taking is not None:
-                        found.append(Mistake("warning", f"#{plan.name}'s {glob} can't match anything: "
-                                                        f"{taking} on line {former.line} takes those files "
-                                                        "first (the first match wins)", later.line))
-                        break
-                else:
-                    continue
-                break
+        for index, rule in enumerate(plan.rules):
+            for glob in rule.globs:
+                taken = taken_by(glob, plan.rules[:index])
+                if taken is not None:
+                    former, taking = taken
+                    found.append(Mistake("warning", f"#{plan.name}'s {glob} can't match anything: "
+                                                    f"{taking} on line {former.line} takes those files "
+                                                    "first (the first match wins)", rule.line))
+                    break
     return found
+
+
+def taken_by(glob: str, former_rules: list[Rule]) -> tuple[Rule, str] | None:
+    """The first of these rules that takes every file glob names, and which of its globs does."""
+    for former in former_rules:
+        for taking in former.globs:
+            if fnmatchcase(glob, taking):
+                return former, taking
+    return None
 
 
 def unpinned(names: Names, facts: Facts) -> list[Mistake]:

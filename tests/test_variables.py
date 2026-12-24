@@ -8,7 +8,7 @@ from pathlib import Path
 
 from helpers import stack_text
 
-from hop.variables import Unset, fill, names, read_env, refer
+from hop.variables import Unset, fill, fill_known, names, read_env, refer
 
 VALUES = {"A": "one", "EMPTY": "", "TOKEN": "hush"}
 
@@ -31,6 +31,14 @@ class FillTests(unittest.TestCase):
             with self.subTest(text), self.assertRaises(Unset) as caught:
                 fill(text, VALUES)
             self.assertEqual(caught.exception.name, name)
+
+
+class FillKnownTests(unittest.TestCase):
+    def test_one_with_no_value_stays_as_written(self):
+        for text, filled in (("${A}/${NONE}/x", "/a/${NONE}/x"), ("${NONE:?set me}/$A", "${NONE:?set me}//a"),
+                             ("${NONE:-${A}}", "/a"), ("$$A", "$A"), ("plain", "plain")):
+            with self.subTest(text):
+                self.assertEqual(fill_known(text, {"A": "/a"}), filled)
 
 
 class ReferTests(unittest.TestCase):

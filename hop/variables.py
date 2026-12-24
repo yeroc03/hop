@@ -6,7 +6,8 @@
     ${NAME:+other}           this instead, when it has one
     $$                       a dollar sign
 
-A default can hold variables of its own. ``fill`` gives the text compose would use.
+A default can hold variables of its own. ``fill`` gives the text compose would use, and
+``fill_known`` as much of it as the values say.
 ``refer`` is for a text that will be passed around: a variable that has a value keeps its
 name there, since nobody can tell from outside which ones are secrets. ``read_env`` reads
 an env file, where they come from.
@@ -80,6 +81,14 @@ def fill(text: str, values: Mapping[str, str]) -> str:
     def missing(variable: Variable) -> str:
         raise Unset(variable.name)
     return _text(text, values, lambda variable: values[variable.name], missing)
+
+
+def fill_known(text: str, values: Mapping[str, str]) -> str:
+    """The text as compose would have it, but for a variable with neither a value nor a default,
+    which stays."""
+    def as_written(variable: Variable) -> str:
+        return f"${{{variable.name}{variable.how}{variable.other}}}"
+    return _text(text, values, lambda variable: values[variable.name], as_written)
 
 
 def refer(text: str, values: Mapping[str, str]) -> str:
