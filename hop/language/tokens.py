@@ -69,6 +69,7 @@ class Reader:
         self.text = text
         self.at = 0
         self.line, self.column = 1, 1
+        self.began = (0, 1, 1)              # where the token being read starts: at, line, column
         self.depth = 0                      # how many ( are open
         self.opened: list[Token] = []       # the ( still open, for the error if one never closes
         self.found: list[Token] = []
@@ -90,10 +91,14 @@ class Reader:
         return char
 
     def fail(self, message: str, line: int | None = None, column: int | None = None) -> HopError:
+        """An error here, or where it's told."""
         return HopError([Mistake("error", message, line or self.line, column or self.column)])
 
-    def add(self, kind: str, text: str, line: int, column: int, raw: str, **more) -> None:
-        self.found.append(Token(kind, text, line, column, raw, **more))
+    def add(self, kind: str, text: str | None = None, **more) -> None:
+        """The token that ends here. Its text is what's written, unless it's told."""
+        start, line, column = self.began
+        raw = self.text[start:self.at]
+        self.found.append(Token(kind, raw if text is None else text, line, column, raw, **more))
         self.last_end = self.at
 
     def end(self) -> None:
@@ -114,7 +119,7 @@ class Reader:
                 line_start = True
             elif char in " \t\r":
                 self.take()
-            elif self.depth == 0 and self.text.startswith("//", self.at) and (line_start or self.peek(2) in " \t\r\n"):
+            elif self.at_comment(line_start):
                 while self.peek() not in ("", "\n"):
                     self.take()
             else:
@@ -129,74 +134,77 @@ class Reader:
         self.end()
         return self.found
 
+    def at_comment(self, line_start: bool) -> bool:
+        return self.depth == 0 and self.text.startswith("//", self.at) and (line_start or self.peek(2) in " \t\r\n")
+
     def token(self) -> None:
-        line, column = self.line, self.column
+        self.began = (self.at, self.line, self.column)
         char = self.peek()
         if char == "(":
-            self.take()
             previous = self.found[-1] if self.found else None
-            attached = previous is not None and previous.kind in NAMED and self.last_end == self.at - 1
-            self.add("open", "(", line, column, "(", attached=attached)
+            attached = previous is not None and previous.kind in NAMED and self.last_end == self.at
+            self.take()
+            self.add("open", attached=attached)
             self.opened.append(self.found[-1])
             self.depth += 1
         elif char == ")":
             if not self.depth:
                 raise self.fail("a ) with no ( before it")
             self.take()
-            self.depth -= 1
+            self.add("close")
             self.opened.pop()
-            self.add("close", ")", line, column, ")")
+            self.depth -= 1
         elif self.depth == 0 and char + self.peek(1) in NUMBERED:
             operator = self.take() + self.take()
-            self.add(NUMBERED[operator], operator, line, column, operator)
+            self.add(NUMBERED[operator])
         elif self.depth == 0 and char in OPERATORS:
             self.take()
-            self.add(OPERATORS[char], char, line, column, char)
+            self.add(OPERATORS[char])
         elif self.depth == 0 and char == ";":
             self.take()
             self.end()
         elif self.depth == 0 and char == "<":
-            self.variable(line, column)
+            self.variable()
         elif self.depth == 0 and char == MORE:
             self.take()
-            self.add("more", MORE, line, column, MORE)
+            self.add("more")
         elif char in SIGILS and NAME_CHARACTERS.match(self.peek(1)):
-            self.name(line, column)
+            self.name()
         elif char in SIGILS and self.depth == 0:
             raise self.fail(f"{char} is always followed by a name ({char}name)")
         else:
-            self.word(line, column)
+            self.word()
 
     # -- the kinds of token ---------------------------------------------------------------------
 
-    def name(self, line: int, column: int) -> None:
-        start = self.at
+    def name(self) -> None:
         sigil = self.take()
+        start = self.at
         while NAME_CHARACTERS.match(self.peek()):
             self.take()
-        if not self.delimits(self.peek()) and self.peek() not in "(=":
-            if self.depth:                      # an argument that starts like a name: a word
-                self.at, self.line, self.column = start, line, column
-                self.word(line, column)
-                return
+        if self.delimits(self.peek()) or self.peek() == "=":
+            self.add(SIGILS[sigil], self.text[start:self.at])
+        elif self.depth:                        # an argument that starts like a name: a word
+            self.at, self.line, self.column = self.began
+            self.word()
+        else:
             raise self.fail(f"a name is letters, digits, _, . and -, not {self.peek()!r}: to go "
                             f"inside a folder, bind it ($share(sorted))")
-        raw = self.text[start:self.at]
-        self.add(SIGILS[sigil], raw[1:], line, column, raw)
 
-    def variable(self, line: int, column: int) -> None:
-        start = self.at
+    def variable(self) -> None:
+        _, line, column = self.began
         self.take()
+        start = self.at
         while self.peek() and re.match(r"[A-Za-z0-9_]", self.peek()):
             self.take()
-        name = self.text[start + 1:self.at]
+        name = self.text[start:self.at]
         if self.peek() != ">" or not name:
             raise self.fail("< starts a stack variable, <NAME>; a hopper's input is written "
                             "$folder > #hopper (lines read left to right)", line, column)
         self.take()
         if not VARIABLE_NAME.fullmatch(name):
             raise self.fail(f"a stack variable is upper case: <{name.upper()}>, not <{name}>", line, column)
-        self.add("variable", name, line, column, f"<{name}>")
+        self.add("variable", name)
 
     def delimits(self, char: str) -> bool:
         """Whether a character ends a word here."""
@@ -204,8 +212,7 @@ class Reader:
             return True
         return self.depth == 0 and (char in ">|,;" or char == MORE)
 
-    def word(self, line: int, column: int) -> None:
-        start = self.at
+    def word(self) -> None:
         text, quoted = [], False
         while not self.delimits(self.peek()):
             char = self.peek()
@@ -216,7 +223,7 @@ class Reader:
                 text.append(self.bracketed())
             else:
                 text.append(self.take())
-        self.add("word", "".join(text), line, column, self.text[start:self.at], quoted=quoted)
+        self.add("word", "".join(text), quoted=quoted)
 
     def quoted(self, quote: str) -> str:
         line, column = self.line, self.column
