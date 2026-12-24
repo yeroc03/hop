@@ -10,7 +10,8 @@ A default can hold variables of its own. ``fill`` gives the text compose would u
 ``fill_known`` as much of it as the values say.
 ``refer`` is for a text that will be passed around: a variable that has a value keeps its
 name there, since nobody can tell from outside which ones are secrets. ``read_env`` reads
-an env file, where they come from. ``for_compose`` is for a text of our own that compose has
+an env file, where they come from. ``by_name`` and ``spelled`` go to a .stack and back, where a
+variable is ${NAME} and its default is kept apart. ``for_compose`` is for a text of our own that compose has
 to pass on as it is, and ``as_typed`` takes it back.
 """
 from __future__ import annotations
@@ -21,6 +22,7 @@ from typing import Callable, Iterator, Mapping
 
 START = re.compile(r"\$(?:(?P<dollar>\$)|(?P<bare>[A-Za-z_][A-Za-z0-9_]*)|\{(?P<name>[A-Za-z_][A-Za-z0-9_]*))")
 HOW = re.compile(r":?[-?+]")
+BY_NAME = re.compile(r"(\$\{[A-Za-z_][A-Za-z0-9_]*\})")
 
 
 class Unset(Exception):
@@ -118,6 +120,25 @@ def _text(text: str, values: Mapping[str, str], known: Callable[[Variable], str]
         else:
             found.append(missing(part))
     return "".join(found)
+
+
+def by_name(text: str, defaults: dict[str, str | None]) -> str:
+    """A folder or an address from a compose file as a .stack has it: each variable by its name alone,
+    ${BOOKS}, and its default (None: it has none) put in defaults, if it isn't there yet."""
+    found = []
+    for part in parts(text):
+        if isinstance(part, Variable):
+            defaults.setdefault(part.name, as_typed(part.other) if part.how.endswith("-") else None)
+            part = f"${{{part.name}}}"
+        found.append(part)
+    return "".join(found)
+
+
+def spelled(text: str, as_compose: Mapping[str, str]) -> str:
+    """by_name, undone: a text from a .stack as compose has it. as_compose is each variable as it's
+    written there (${BOOKS:-/volume2/books}); any other $ is text, so it's doubled."""
+    return "".join(as_compose.get(part[2:-1], for_compose(part)) if part.startswith("${") else for_compose(part)
+                   for part in BY_NAME.split(text))
 
 
 def for_compose(text: str) -> str:

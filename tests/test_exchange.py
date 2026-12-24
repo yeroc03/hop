@@ -10,9 +10,10 @@ from helpers import STACKS, compose_problem, stack_text
 
 from hop import checks
 from hop.compose import ComposeFile
-from hop.exchange import Env, ExchangeError, from_compose, to_compose
+from hop.env import Env
+from hop.exchange import ExchangeError, from_compose, to_compose
 from hop.translate import read_stack
-from hopper.spec import stack as spec
+from hopper.spec import resolved as spec
 
 READABLE = ("hop/*.yaml", "hopper/compose.yaml", "nas/media.yaml", "made/chain.yaml", "made/fanin.yaml",
             "made/fanout.yaml")

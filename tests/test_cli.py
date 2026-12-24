@@ -45,7 +45,7 @@ class FormatTests(Case):
     def test_the_extension_says_which(self):
         for name, expected in (("a.hop", "hop"), ("a.yaml", "compose"), ("a.yml", "compose"), ("a.json", "json"),
                                ("a.graph.json", "graph"), ("a.mmd", "mermaid"), ("a.mermaid", "mermaid"),
-                               ("A.HOP", "hop"), ("a.txt", None), ("compose", None)):
+                               ("A.HOP", "hop"), ("a.stack", "stack"), ("a.txt", None), ("compose", None)):
             self.assertEqual(format_of(name), expected, name)
 
     def test_what_s_piped_in_is_looked_at(self):
@@ -54,6 +54,7 @@ class FormatTests(Case):
             self.assertEqual(looks_like(path.with_suffix(".yaml").read_text()), "compose")
             self.assertTrue(looks_like_hop(path.read_text()))
         self.assertEqual(looks_like('\n{"format": 1}'), "json")
+        self.assertEqual(looks_like('{"format": 1, "variables": {}}'), "stack")
 
 
 class ConvertingTests(Case):
@@ -68,24 +69,43 @@ class ConvertingTests(Case):
         self.assertEqual(out, "")
         self.assertEqual((self.folder / "new.yaml").read_text(), (self.folder / "tv.yaml").read_text())
 
+    def test_from_one_file_to_another(self):
+        self.good(self.folder / "tv.hop", self.folder / "new.yaml")
+        self.assertEqual((self.folder / "new.yaml").read_text(), (self.folder / "tv.yaml").read_text())
+
+    def test_a_stack_needs_no_env_file_and_a_json_of_it_does(self):
+        (self.folder / "stack.env").rename(self.folder / "values.env")
+        status, _, err = self.hop(self.folder / "tv.hop", self.folder / "tv.stack")
+        self.assertEqual(status, 0)
+        self.assertNotIn("stack.env", err)
+        self.assertIn("${PROCESSORS}/filebot.git", (self.folder / "tv.stack").read_text())
+        self.assertIn("PROCESSORS have no value", self.hop(self.folder / "tv.stack", self.folder / "tv.json")[2])
+        self.good(self.folder / "tv.stack", self.folder / "tv.json", "--env-file", self.folder / "values.env")
+        self.assertEqual(self.good(self.folder / "tv.json"),
+                         self.good(self.folder / "tv.hop", "--env-file", self.folder / "values.env"))
+
     def test_json_is_what_it_says_when_nobody_asks(self):
         content = json.loads(self.good(self.folder / "tv.hop"))
         self.assertEqual((content["stack"], [hopper["name"] for hopper in content["hoppers"]]), ("tv", ["anime", "tv"]))
         self.assertEqual(content["hoppers"][0]["process"]["location"], "http://gitea.home.lan/hopper/filebot.git")
 
     def test_every_way_round_ends_in_the_same_stack(self):
-        """.hop, compose and JSON, each made from each other: the JSON of all of them is one."""
+        """.hop, compose, .stack and .json, each made from each other: every hopper does the same. How its
+        container is started isn't what it does, and only a compose file says all of that."""
+        def does(path):
+            content = json.loads(self.good(path))
+            return content["stack"], [{**hopper, "docker": None} for hopper in content["hoppers"]]
         for path in sorted(self.folder.glob("*.hop")):
-            expected = self.good(path)
-            for way in (("yaml",), ("json",), ("yaml", "hop"), ("json", "hop"), ("json", "yaml"),
-                        ("json", "yaml", "hop"), ("yaml", "json", "hop", "yaml")):
+            expected = does(path)
+            for way in (("yaml",), ("json",), ("stack",), ("yaml", "hop"), ("json", "hop"), ("json", "yaml"), ("stack", "json"),
+                        ("json", "yaml", "hop"), ("yaml", "json", "hop", "yaml"), ("yaml", "hop", "stack", "json", "stack")):
                 with self.subTest(path.name, way=way):
                     at = path
                     for number, extension in enumerate(way):
                         to = self.folder / f"way{number}.{extension}"
                         self.good(at, "-o", to, "--force")
                         at = to
-                    self.assertEqual(self.good(at), expected)
+                    self.assertEqual(does(at), expected)
 
     def test_a_graph_and_a_diagram(self):
         found = json.loads(self.good(self.folder / "pdf.hop", "-t", "graph"))
@@ -152,6 +172,7 @@ class RefusingTests(Case):
         (self.folder / "odd.json").write_text('{"format": 1, "stack": "s", "hoppers": [{"nmae": "a"}]}')
         (self.folder / "g.json").write_text(self.good(self.folder / "tv.hop", "-t", "graph"))
         (self.folder / "broken.yaml").write_text("a: [")
+        self.good(self.folder / "tv.hop", self.folder / "tv.stack")
         for arguments, said in (
                 ((self.folder / "none.hop",), "none.hop: No such file"),
                 ((self.folder / "tv.hop", "-o", self.folder / "x.txt"), "x.txt: can't tell the format"),
@@ -159,6 +180,9 @@ class RefusingTests(Case):
                 ((self.folder / "g.json",), "g.json: it's a graph, which only says how the hoppers join"),
                 ((self.folder / "broken.yaml",), "broken.yaml: not YAML that compose could read"),
                 ((self.folder / "tv.hop", "-f", "graph"), "invalid choice"),
+                ((self.folder / "tv.yaml", "-t", "stack"), "a .stack can't be made of a compose file yet"),
+                ((self.folder / "tv.stack", "-t", "compose"), "only a .json can be made of a .stack yet"),
+                ((self.folder / "tv.hop", self.folder / "x.yaml", "-o", self.folder / "y.yaml"), "not both"),
                 ((self.folder / "tv.hop", "--env-file", self.folder / "no.env"), "no.env: No such file"),
                 (("-",), "-: there's nothing in it")):
             with self.subTest(said):

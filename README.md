@@ -57,8 +57,10 @@ flowchart LR
 ## Using it
 
 ```
-hop movies.hop -o movies.yaml       compile it: a compose file to deploy
-hop movies.yaml -o movies.hop       a compose file, as hop
+hop movies.hop movies.yaml          compile it: a compose file to deploy
+hop movies.yaml movies.hop          a compose file, as hop
+hop movies.hop movies.stack         the stack itself, its variables by their names
+hop movies.stack movies.json        resolved, with the env file's values
 hop movies.hop                      as JSON, to the screen
 hop movies.yaml -t mermaid          as a diagram, for a page of Markdown
 ```
@@ -68,11 +70,13 @@ hop movies.yaml -t mermaid          as a diagram, for a page of Markdown
 | `hop` | `.hop` | yes | yes |
 | `compose` | `.yaml` `.yml` | yes | yes |
 | `json` | `.json` | yes | yes |
+| `stack` | `.stack` | yes | yes |
 | `graph` | `.graph.json` | | yes |
 | `mermaid` | `.mmd` `.mermaid` | | yes |
 
 The file's name says which form it's in. `-f` and `-t` say it when the name doesn't, and `-` is
-standard input. `hop --help` has the rest.
+standard input. `hop --help` has the rest. So far a `.stack` is made of a `.hop` or a `.json`, and only
+a `.json` is made of it ([why](docs/formats.md#the-stack-in-the-middle)).
 
 - **It never writes over a file** unless you say `--force`. After the first compile the compose file
   is usually the one you change.
@@ -82,7 +86,8 @@ standard input. `hop --help` has the rest.
 - **It exits** with 0 when all is well, 1 when the stack was written but has problems, and 2 when nothing
   was written.
 - **`${NAMES}` are filled in** from the env files beside the file, as compose does it, or from
-  `--env-file`. A value that could be a secret is never written anywhere, only its name.
+  `--env-file`. A value that could be a secret is never written anywhere, only its name. A `.stack` keeps
+  every name, so it needs no env file.
 
 hop converts. It doesn't deploy, commit or talk to Docker:
 [hopper-yard](https://github.com/yeroc03/hopper-yard) does, with hop inside it.

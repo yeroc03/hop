@@ -22,7 +22,6 @@ from __future__ import annotations
 import copy
 import re
 from fnmatch import fnmatchcase
-from pathlib import Path
 
 from .. import checks, variables
 from ..model import Mount, Stack
@@ -39,18 +38,6 @@ def check(stack: Stack, names: Names, facts: Facts, values: dict[str, str]) -> l
 
 
 # -- the stack as compose will run it -----------------------------------------------------------
-
-def read_values(paths: list[Path]) -> dict[str, str]:
-    """NAME=value from env files, later files winning, as compose takes
-    several --env-file. A file that isn't there says nothing."""
-    values: dict[str, str] = {}
-    for path in paths:
-        try:
-            values |= variables.read_env(path.read_text(errors="replace"), values)
-        except OSError:
-            continue
-    return values
-
 
 def resolved_copy(stack: Stack, values: dict[str, str]) -> Stack:
     resolved = copy.deepcopy(stack)
