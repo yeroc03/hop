@@ -33,8 +33,8 @@ from ..model import Mount, Stack
 from ..templates import DEFAULT_SETUP, Setup
 from ..variables import for_compose
 from . import preprocessor
-from .facts import Facts, Plan
-from .mistakes import HopError, Mistake
+from .facts import Facts, Plan, Rule
+from .mistakes import Mistake, error, error_at
 from .names import Folder, Processor, Names
 
 
@@ -70,6 +70,8 @@ def build(names: Names, facts: Facts, file: str, setup: Setup = DEFAULT_SETUP) -
 
 
 class Builder:
+    """The stack as it's built. A `hopper` here is the stack's; what the .hop says of one is its plan's."""
+
     def __init__(self, names: Names, facts: Facts, file: str, setup: Setup):
         self.names = names
         self.facts = facts
@@ -77,17 +79,14 @@ class Builder:
         self.setup = setup
         self.mistakes: list[Mistake] = []
 
-    def fail(self, message: str, line: int | None, column: int | None = None) -> HopError:
-        return HopError([Mistake("error", message, line, column)])
-
     def problem(self, message: str, line: int | None) -> None:
         self.mistakes.append(Mistake("problem", message, line))
 
     def run(self) -> Built:
         try:
             self.stack = edits.new_stack(self.names.stack, self.file, self.setup)
-        except EditError as error:
-            raise self.fail(str(error), 1) from None
+        except EditError as refused:
+            raise error(str(refused), 1) from None
         plans = list(self.facts.plans.values())
         for plan in plans:
             self.add(plan)
@@ -96,6 +95,7 @@ class Builder:
         for plan in plans:
             self.pipes(plan)
         for plan in plans:
+            self.clash(plan)
             self.rules(plan)
         # a setting written on the hopper itself is over one from the stack's default ^
         settings = {plan.name: preprocessor.in_order({**plan.preprocessor, **plan.hopper.settings})
@@ -105,23 +105,22 @@ class Builder:
     # -- phase 1: the hoppers ------------------------------------------------------------------
 
     def add(self, plan: Plan) -> None:
-        hopper = plan.hopper
+        said = plan.hopper
         share = self.share(plan, set())
         if share is None:
-            raise self.fail(f"#{hopper.name} works in no share: none of its folders, nor its feeders', "
-                            "is named. Give the first hopper an input ($folder > #hopper)",
-                            hopper.line, hopper.column)
+            raise error_at(f"#{plan.name} works in no share: none of its folders, nor its feeders', "
+                           "is named. Give the first hopper an input ($folder > #hopper)", said)
         try:
-            made = edits.add_hopper(self.stack, hopper.name, share, process=self.process(hopper.processor),
-                                    postprocess=steps_setting(hopper.steps), setup=self.setup)
-        except EditError as error:
-            raise self.fail(str(error), hopper.line, hopper.column) from None
+            hopper = edits.add_hopper(self.stack, plan.name, share, process=self.process(said.processor),
+                                      postprocess=steps_setting(said.steps), setup=self.setup)
+        except EditError as refused:
+            raise error_at(str(refused), said) from None
         for folder in self.folders_of(plan):
-            if not any(mount.source == folder.root and mount.target == folder.root for mount in made.mounts):
-                made.mounts.append(Mount(folder.root, folder.root))     # checks.one_share says so
-        for source in self.folder_sources(hopper):          # code you're working on, at its own path
-            if not any(at_its_own_path(source, mount) for mount in made.mounts):
-                made.mounts.append(Mount(source, source))
+            if not any(mount.source == folder.root and mount.target == folder.root for mount in hopper.mounts):
+                hopper.mounts.append(Mount(folder.root, folder.root))   # checks.one_share says so
+        for path in self.code_paths(plan):                  # code you're working on, at its own path
+            if not any(at_its_own_path(path, mount) for mount in hopper.mounts):
+                hopper.mounts.append(Mount(path, path))
 
     def share(self, plan: Plan, seen: set[str]) -> str | None:
         """The share a hopper works in: its input's root, else its feeder's, else
@@ -148,11 +147,11 @@ class Builder:
         arguments = for_compose(command(processor.arguments))
         return " ".join(part for part in (blueprint.quote(processor.source), arguments) if part)
 
-    def folder_sources(self, hopper) -> list[str]:
+    def code_paths(self, plan: Plan) -> list[str]:
         """The folders and files its code comes from, named by their paths."""
-        found = [hopper.processor.source] if hopper.processor.kind == "folder" else []
-        found += [step[0] for step in hopper.steps if step and step[0].startswith("/")]
-        return found
+        said = plan.hopper
+        found = [said.processor.source] if said.processor.kind == "folder" else []
+        return found + [step[0] for step in said.steps if step and step[0].startswith("/")]
 
     # -- phase 2: the folders the graph names ---------------------------------------------------
 
@@ -180,18 +179,20 @@ class Builder:
                 order = list(self.facts.plans)
                 for pipe in sorted(pipes, key=lambda pipe: order.index(pipe.taker)):
                     edits.fan_out(self.stack, plan.name, pipe.taker)
-        except EditError as error:
-            raise self.fail(f"can't join #{plan.name} to what it feeds: {error}", at.line) from None
+        except EditError as refused:
+            raise error(f"can't join #{plan.name} to what it feeds: {refused}", at.line) from None
 
     # -- phase 4: move's rules ------------------------------------------------------------------
 
-    def rules(self, plan: Plan) -> None:
-        hopper = self.stack.hopper(plan.name)
-        processor = plan.hopper.processor
-        output = plan.output
+    def clash(self, plan: Plan) -> None:
+        """+clash's arguments are move's rules too, and only have to be right."""
         for step in plan.hopper.steps:
             if step and step[0] == blueprint.CLASH_STEP:
                 self.as_hopper_reads(plan, "+clash", step[1:])
+
+    def rules(self, plan: Plan) -> None:
+        processor = plan.hopper.processor
+        output = plan.output
         if processor.kind != "move":
             if plan.rules:
                 self.problem(f"#{plan.name} runs @{processor.name}, not @move: glob lines are move's rules, "
@@ -214,7 +215,7 @@ class Builder:
             rules.append(blueprint.Rule([], output.template))
         words = blueprint.write_move("move", rules)
         self.as_hopper_reads(plan, "rules", blueprint.read_process(words).arguments)
-        hopper.process = for_compose(words)
+        self.stack.hopper(plan.name).process = for_compose(words)
 
     def as_hopper_reads(self, plan: Plan, what: str, words: list[str], line: int | None = None) -> None:
         """Raise an error at the line if hopper would refuse these rules (move's, or clash's)
@@ -222,11 +223,13 @@ class Builder:
         it's the hopper's."""
         try:
             blueprint.parse_rules(words)
-        except blueprint.RuleError as error:
-            where = (line, None) if line is not None else (plan.hopper.line, plan.hopper.column)
-            raise self.fail(f"#{plan.name}'s {what}: {error}", *where) from None
+        except blueprint.RuleError as refused:
+            message = f"#{plan.name}'s {what}: {refused}"
+            if line is None:
+                raise error_at(message, plan.hopper) from None
+            raise error(message, line) from None
 
-    def destination(self, plan: Plan, rule) -> str | None:
+    def destination(self, plan: Plan, rule: Rule) -> str | None:
         """Where a glob line sends its files, inside the hopper's output; None
         (and a problem) when the folder isn't inside it."""
         hopper = self.stack.hopper(plan.name)
