@@ -48,6 +48,11 @@ class HopError(Exception):
         super().__init__("; ".join(error.message for error in errors))
 
 
+def error(message: str, line: int | None, column: int | None = None) -> HopError:
+    """One error, ready to raise."""
+    return HopError([Mistake("error", message, line, column)])
+
+
 def error_at(message: str, token) -> HopError:
-    """An error at a token (anything with a line and a column), ready to raise."""
-    return HopError([Mistake("error", message, token.line, token.column)])
+    """An error at a token, or anything else with a line and a column."""
+    return error(message, token.line, token.column)

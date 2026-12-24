@@ -73,7 +73,6 @@ class Declaration:
     (<NAME> alone: a required variable)."""
     name: Token
     value: Call | Assembly | Token | None
-    inline: bool = False        # a hopper defined where it's first used
 
     @property
     def kind(self) -> str:
@@ -423,7 +422,7 @@ class Statement:
                     raise error_at(f"no space between a hopper and its parts: {hopper.raw}(@processor ...)",
                                    following)
                 self.take()
-                self.program.declarations.append(Declaration(hopper, self.assembly(following), inline=True))
+                self.program.declarations.append(Declaration(hopper, self.assembly(following)))
             found.append(hopper)
             if self.peek() is None or self.peek().kind != "comma":
                 return found

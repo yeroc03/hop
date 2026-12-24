@@ -35,7 +35,7 @@ def check(stack: Stack, names: Names, facts: Facts, values: dict[str, str]) -> l
     sources = SourceMap(names, facts, values)
     found = [Mistake("problem", sources.words(problem.message), sources.line(problem))
              for problem in checks.check_stack(resolved_copy(stack, values))]
-    return found + overlapping_globs(facts) + unpinned(names, facts) + taking_leftovers(facts)
+    return found + overlapping_globs(facts) + unpinned(facts) + taking_leftovers(facts)
 
 
 # -- the stack as compose will run it -----------------------------------------------------------
@@ -122,7 +122,7 @@ def taken_by(glob: str, former_rules: list[Rule]) -> tuple[Rule, str] | None:
     return None
 
 
-def unpinned(names: Names, facts: Facts) -> list[Mistake]:
+def unpinned(facts: Facts) -> list[Mistake]:
     """Each processor from git that isn't pinned to a tag, once."""
     found, seen = [], set()
     for plan in facts.plans.values():

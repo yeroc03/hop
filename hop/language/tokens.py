@@ -35,7 +35,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from .mistakes import HopError, Mistake
+from .mistakes import HopError, error
 
 SIGILS = {"#": "hopper", "$": "folder", "@": "processor", "+": "step", "^": "preprocessor"}
 NAMED = tuple(SIGILS.values())
@@ -92,7 +92,7 @@ class Reader:
 
     def fail(self, message: str, line: int | None = None, column: int | None = None) -> HopError:
         """An error here, or where it's told."""
-        return HopError([Mistake("error", message, line or self.line, column or self.column)])
+        return error(message, line or self.line, column or self.column)
 
     def add(self, kind: str, text: str | None = None, **more) -> None:
         """The token that ends here. Its text is what's written, unless it's told."""

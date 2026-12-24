@@ -49,11 +49,6 @@ POSTPROCESSORS = "POSTPROCESSORS"
 THROUGH_VARIABLE = re.compile(r"\$\{(?P<variable>[A-Z][A-Z0-9_]*)\}/(?P<name>[A-Za-z0-9._-]+?)(\.git)?/?")
 
 
-def in_organization(variable: str, name: str, ref: str | None = None) -> str:
-    """A repository's address through its organization's variable: ${PROCESSORS}/filebot.git@v1."""
-    return f"${{{variable}}}/{name}.git" + (f"@{ref}" if ref else "")
-
-
 def organization_of(address: str | None) -> tuple[str, str] | None:
     """(variable, name) for an address written through an organization's variable
     (${PROCESSORS}/filebot.git: PROCESSORS, filebot); None for any other."""
@@ -96,7 +91,6 @@ NOTIFY_STEP = "notify"
 DELETE_STEP = "delete"          # removes the job's originals from the input folder, once placed
 
 # hopper's move (also copy, cp, mv and rename): its rules, the files then where they go.
-MOVE_WORDS = contract.MOVE_NAMES
 ALL = contract.ALL
 NONE = contract.NONE
 Rule, move_rules, write_move = move.Rule, move.rules, move.write

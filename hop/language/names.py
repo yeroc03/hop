@@ -73,7 +73,6 @@ class Folder:
     parts: tuple[str, ...]      # where it is inside the root
     template: str | None        # a destination's fields: {mtime:%Y/%m}/{name}
     line: int
-    column: int
 
     @property
     def path(self) -> str:
@@ -110,7 +109,6 @@ class Hopper:
     settings: dict[str, str]    # its own, outside the HOPPER_ shape settings
     line: int
     column: int
-    inline: bool = False
     preprocessor: dict[str, str] | None = None      # the settings its ^ gives (None: it has no ^)
 
 
@@ -123,7 +121,6 @@ class Names:
     processors: dict[str, Processor]
     hoppers: dict[str, Hopper]      # in the order they're declared
     default_preprocessor: dict[str, str] | None = None      # default ^patient: its settings
-    notes: list[Mistake] = field(default_factory=list)
 
 
 def no_dollar(text: str, token: Token) -> None:
@@ -166,16 +163,10 @@ class Resolver:
             self.errors.append(error_at(problem, stack).errors[0])
         for declaration in self.program.declarations:
             self.keep_going(self.collect, declaration)
-        for name in self.declared["variable"]:
-            self.keep_going(self.variable, name)
-        for name, declaration in self.declared["folder"].items():
-            self.keep_going(self.folder, declaration.name)
-        for name, declaration in self.declared["processor"].items():
-            self.keep_going(self.processor, declaration.name)
-        for name, declaration in self.declared["step"].items():
-            self.keep_going(self.step, declaration.name)
-        for name, declaration in self.declared["preprocessor"].items():
-            self.keep_going(self.preprocessor, declaration.name)
+        for kind, look_up in (("variable", self.variable), ("folder", self.folder), ("processor", self.processor),
+                              ("step", self.step), ("preprocessor", self.preprocessor)):
+            for declaration in self.declared[kind].values():
+                self.keep_going(look_up, declaration.name)
         hoppers = {}
         for name, declaration in self.declared["hopper"].items():
             made = self.keep_going(self.hopper, declaration)
@@ -232,15 +223,15 @@ class Resolver:
 
     # -- stack variables ------------------------------------------------------------------------
 
-    def variable(self, name: str) -> Variable:
-        if name in self.variables:
-            return self.variables[name]
-        declaration = self.declared["variable"][name]
-        value = declaration.value
-        if value is not None:
-            no_dollar(value.text, value)
-        self.variables[name] = Variable(name, value.text if value is not None else None, declaration.name.line)
-        return self.variables[name]
+    def variable(self, token: Token) -> Variable:
+        if token.text not in self.variables:
+            declaration = self.lookup(token)
+            default = declaration.value
+            if default is not None:
+                no_dollar(default.text, default)
+            self.variables[token.text] = Variable(token.text, default.text if default is not None else None,
+                                                  declaration.name.line)
+        return self.variables[token.text]
 
     # -- folders --------------------------------------------------------------------------------
 
@@ -254,13 +245,10 @@ class Resolver:
 
     def place(self, declaration: Declaration) -> Folder:
         value, name = declaration.value, declaration.name
-        if isinstance(value, Token) and value.kind == "variable":
-            if value.text not in self.declared["variable"]:
-                raise error_at(f"{value.raw} is never declared", value)
-            return Folder(name.text, self.variable(value.text).spelled, name.text, (), None, name.line, name.column)
-        if isinstance(value, Token):
-            return Folder(name.text, self.root(value), name.text, (), None, name.line, name.column)
-        return self.inside(name, value)
+        if isinstance(value, Call):
+            return self.inside(name, value)
+        root = self.variable(value).spelled if value.kind == "variable" else self.root(value)
+        return Folder(name.text, root, name.text, (), None, name.line)
 
     def root(self, value: Token) -> str:
         path = value.text
@@ -295,8 +283,7 @@ class Resolver:
         if any(part in ("", ".", "..") for part in parts):
             raise error_at(f"{path} isn't a plain relative path (no empty parts, . or ..)", argument)
         no_dollar(where, argument)
-        return Folder(name.text, outer.root, outer.root_name, outer.parts + parts, template,
-                      name.line, name.column)
+        return Folder(name.text, outer.root, outer.root_name, outer.parts + parts, template, name.line)
 
     # -- processors --------------------------------------------------------------------------------
 
@@ -343,16 +330,14 @@ class Resolver:
         address = self.in_organization(blueprint.PROCESSORS, repository, tag)
         return Processor(name, "repo", address, tag is not None, line=value.line)
 
-    # -- steps ----------------------------------------------------------------------------------
-
     def in_organization(self, variable: str, repository: str, tag: str | None) -> str:
         """A short name's address through its organization's variable:
         ${PROCESSORS}/filebot.git@v1 (${PROCESSORS:-https://...}/... when the file
         gives it a default)."""
-        if variable not in self.variables and variable not in self.declared["variable"]:
-            self.variables[variable] = Variable(variable, None, 0, declared=False)
-        spelled = self.variable(variable).spelled
-        return f"{spelled}/{repository.removesuffix('.git')}.git" + (f"@{tag}" if tag else "")
+        declared = self.variables.setdefault(variable, Variable(variable, None, 0, declared=False))
+        return f"{declared.spelled}/{repository.removesuffix('.git')}.git" + (f"@{tag}" if tag else "")
+
+    # -- steps ----------------------------------------------------------------------------------
 
     def step(self, token: Token) -> list[str]:
         """A step's words: a declared one's binding (to another step, or to a source),
@@ -414,6 +399,13 @@ class Resolver:
         processor = self.with_arguments(base, used, base.name)
         steps = [self.step(step.name) + [argument.text for argument in step.arguments] for step in parts.steps]
         tuned = self.tuned(parts.preprocessor) if parts.preprocessor is not None else None
+        settings = self.settings_of(parts, tuned or {})
+        return Hopper(name.text, processor, steps, settings, name.line, name.column, tuned)
+
+    @staticmethod
+    def settings_of(parts: Assembly, tuned: dict[str, str]) -> dict[str, str]:
+        """The settings in a hopper's parentheses, FILEBOT_IDS=ids.txt. Not the graph's to say, not a
+        secret, and not one its preprocessor gives (tuned)."""
         settings: dict[str, str] = {}
         for setting in parts.settings:
             if setting.name in blueprint.SETTINGS:
@@ -423,8 +415,8 @@ class Resolver:
                 raise error_at(f"{setting.name} is a secret: it lives only in the env file", setting.token)
             if setting.name in settings:
                 raise error_at(f"{setting.name} is set twice", setting.token)
-            if tuned is not None and setting.name in tuned:
+            if setting.name in tuned:
                 raise error_at(f"{setting.name} is set twice: {parts.preprocessor.name.raw} gives it too",
                                setting.token)
             settings[setting.name] = setting.value
-        return Hopper(name.text, processor, steps, settings, name.line, name.column, declaration.inline, tuned)
+        return settings
