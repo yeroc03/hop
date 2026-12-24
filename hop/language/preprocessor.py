@@ -13,6 +13,7 @@ name in small letters, without its unit.
     --staging copy            HOPPER_STAGING=copy          how a job gets its copies
     --first-scan all          HOPPER_FIRST_SCAN=all        what's there the first time: seen, or new
     --temp-patterns "*.part"  HOPPER_TEMP_PATTERNS=*.part  names of files still being written
+    --hash greedy             HOPPER_HASH=greedy           when files are hashed
 
 A time is a whole number and its unit (90s, 10m, 2h): hopper counts some of
 these in seconds and some in minutes, so a bare number would be a guess.

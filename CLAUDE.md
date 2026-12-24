@@ -56,7 +56,7 @@ hop/
   edits.py      actions on a stack: add_hopper, connect, fan_out, connect_aside ... (hopper-yard's board, and
                 build.py, use them)
   language/     the .hop compiler, in stages: tokens, parse, names, facts, build (replays the facts as edits), checks,
-                and here writing (onto: into a file that's there). preprocessor (^base's options), mistakes
+                write (a new file, or onto one that's there). preprocessor (^base's options), mistakes
                 (error, problem, warning, note), printer (a stack as .hop)
 tests/          unittest; stacks/ holds the test stacks (helpers.py says which are what; hop/ has each example .hop
                 beside the compose file it compiles to, compared byte for byte)
@@ -76,6 +76,11 @@ python3 -m hop tests/stacks/hop/tv.hop   # from a clone (needs yaml-edit)
   code. A fragment that isn't a whole file is a ```` ```text ```` block.
 - yaml-edit (pinned, 0.2.1) is the only dependency besides hopper. hopper isn't listed in `pyproject.toml`, since
   PyPI has a stranger's package of that name.
+- hopper-yard's hop tab prints a stack, and compiles the edit back onto its file, on real stacks. With nothing edited
+  the file must not change, and what hop has no words for is said in a comment (`PrintingTests`). It holds because
+  `write_onto` compares the .hop with what hop said of the file before: don't add a rule for each thing to keep.
+- hopper-yard takes `compile_hop`, `looks_like_hop`, `print_hop`, and `read_values` and `resolved_copy` (from
+  `language/checks.py`): move one, and its import moves with it.
 - A change to the language: `tokens` or `parse` or `names`, then `printer` (it has to print what compiles back to the
   same file), an example in `tests/stacks/hop`, `docs/language.md`, and hopper-yard's `web/src/pane/hopLanguage.js`
   (the board's colours).

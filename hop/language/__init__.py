@@ -34,7 +34,7 @@ from .checks import check, read_values
 from .facts import gather
 from .mistakes import HopError, Mistake
 from .names import Names, resolve
-from .parse import parse
+from .parse import Program, parse
 from .tokens import tokens
 from .write import write, write_onto
 
@@ -82,22 +82,7 @@ def compile_hop(text: str, file: str = "stack.hop", folder: Path | None = None,
     names = resolve(program, find_processor)
     facts = gather(program, names)
     setup = replace(setup, env_file=names.env or setup.env_file)
-    env_line = program.env.line if program.env else None
-
-    mistakes: list[Mistake] = []
-    values: dict[str, str] = {}
-    if env_file is not None:
-        values = read_values([Path(env_file)])
-        required_values(names, values, str(env_file))
-    elif folder is not None:
-        env_path = Path(folder) / setup.env_file
-        values = read_values([Path(folder) / ".env", env_path])
-        if not env_path.is_file():
-            mistakes.append(Mistake("warning", f"{setup.env_file} isn't there yet: the hoppers read PUID "
-                                               "and PGID from it, and compose needs it before deploying",
-                                    env_line))
-        required_values(names, values, setup.env_file)
-
+    values, mistakes = env_values(program, names, setup, folder, env_file)
     built = build(names, facts, str(Path(file).with_suffix(".yaml")), setup)
     mistakes += built.mistakes
     mistakes += check(built.stack, names, facts, values)
@@ -108,6 +93,27 @@ def compile_hop(text: str, file: str = "stack.hop", folder: Path | None = None,
         mistakes += changed
     mistakes.sort(key=lambda mistake: (mistake.line or 0))
     return Compiled(text, built.stack, mistakes)
+
+
+def env_values(program: Program, names: Names, setup: Setup, folder: Path | None,
+               env_file: Path | None) -> tuple[dict[str, str], list[Mistake]]:
+    """What the env files give the stack's variables: env_file's, else those of the one the .hop
+    names and the .env beside it, else nothing (there's no folder to look in)."""
+    if env_file is not None:
+        values = read_values([Path(env_file)])
+        required_values(names, values, str(env_file))
+        return values, []
+    if folder is None:
+        return {}, []
+    env_path = Path(folder) / setup.env_file
+    values = read_values([Path(folder) / ".env", env_path])
+    mistakes = []
+    if not env_path.is_file():
+        mistakes.append(Mistake("warning", f"{setup.env_file} isn't there yet: the hoppers read PUID "
+                                           "and PGID from it, and compose needs it before deploying",
+                                program.env.line if program.env else None))
+    required_values(names, values, setup.env_file)
+    return values, mistakes
 
 
 def required_values(names: Names, values: dict[str, str], env_file: str) -> None:
