@@ -196,10 +196,24 @@ class TokenTests(unittest.TestCase):
             ("preprocessor", "patient"), ("equals", "="), ("preprocessor", "base"), ("open", "("),
             ("word", "--quiet"), ("word", "10m"), ("close", ")")])
 
-    def test_comments_are_whole_lines_and_pipes_continue(self):
-        text = "// a note\n$a > #b |\n// between\n  #c\n#c > $d ; #c 2> $e\n"
+    def test_a_comment_is_a_line_or_the_end_of_one(self):
+        text = "// a note\n$a > #b |    // goes on\n//between\n  #c // and\n#c > $d ; #c 2> $e // a ; and a (\n#d > $e //\n"
         statements = " ".join(t.raw or ";" for t in tokens(text))
-        self.assertEqual(statements, "$a > #b | #c ; #c > $d ; #c 2> $e ;")
+        self.assertEqual(statements, "$a > #b | #c ; #c > $d ; #c 2> $e ; #d > $e ;")
+
+    def test_two_slashes_that_arent_a_comment(self):
+        for text in ("$nas = //nas/share", "@custom = https://example.org/x.git@v2", '$odd = "/volume1/a // b"',
+                     "@names = @run(*.json jq -n .a // .b)", "@names = @run('jq \".a // .b\"'\n  // .c)"):
+            with self.subTest(text):
+                self.assertEqual([t.raw for t in tokens(text + "   // a note")], [t.raw for t in tokens(text)])
+                self.assertIn("//", " ".join(t.raw for t in tokens(text)))
+
+    def test_a_comment_that_forgot_its_space_says_so(self):
+        for text, at in (("#a = (@move)   //note\n$in > #a > $out\n", "5:16"),
+                         ("#a = (@move)\n$in > #a > $out //note\n", "6:17"),
+                         ("#a = (@move)\n$in > #a\n#a *.pdf //note\n", "7:10")):
+            with self.subTest(text):
+                self.assertIn(f"{at}: a comment is // and a space: // like this", errors(HEAD + text)[0])
 
     def test_an_attached_open_is_a_binding(self):
         found = [t for t in tokens("@a = @b(x) ; #h = (@a)") if t.kind == "open"]
@@ -529,6 +543,7 @@ class PrintingTests(unittest.TestCase):
     def test_a_hop_file_is_told_from_a_compose_file_by_its_first_line(self):
         self.assertTrue(looks_like_hop("// notes\n\nstack media\n"))
         self.assertTrue(looks_like_hop("name media\nenvironment stack.env\n"))
+        self.assertTrue(looks_like_hop("stack media // films and shows\n"))
         self.assertFalse(looks_like_hop("# a compose file\nname: media\nservices: {}\n"))
         self.assertFalse(looks_like_hop("name : media\nservices: {}\n"))
         self.assertFalse(looks_like_hop("stacks: x\n"))

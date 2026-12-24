@@ -19,5 +19,5 @@ $rejects = $books(_unsorted)
 default 2> $rejects
 
 $input > #split
-#split *.pdf  | #pdfs    > $output
-#split *.epub | #convert > $output
+#split *.pdf  | #pdfs    > $output      // as they are
+#split *.epub | #convert > $output      // made PDFs

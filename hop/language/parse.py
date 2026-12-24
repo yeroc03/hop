@@ -125,6 +125,13 @@ def statements(found: list[Token]) -> list[list[Token]]:
     return grouped
 
 
+def check_comment_space(token: Token) -> None:
+    """//note where nothing or a glob goes: a comment, to whoever wrote it. (tokens can't say so: after
+    an = it may be a path.)"""
+    if token.kind == "word" and not token.quoted and token.raw.startswith("//"):
+        raise error_at("a comment is // and a space: // like this", token)
+
+
 class Statement:
     """One statement, read into the program."""
 
@@ -159,6 +166,7 @@ class Statement:
         if token is not None:
             if token.kind == "more":
                 raise error_at("⋯ marks what a reading of a stack left out: the compiler can't build it", token)
+            check_comment_space(token)
             raise error_at(f"nothing goes after {after}, not {token.raw}", token)
 
     # -- which grammar --------------------------------------------------------------------------
@@ -340,6 +348,7 @@ class Statement:
         while not self.done():
             globs = []
             while self.peek() is not None and self.peek().kind == "word":
+                check_comment_space(self.peek())
                 globs.append(self.take())
             operator = self.peek()
             if operator is None:

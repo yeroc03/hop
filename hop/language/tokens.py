@@ -22,8 +22,10 @@ arguments, never operators.
 
 Statements end at a new line, or a ; (outside parentheses), and each end is
 an "end" token. A line ending in |, 1| or 2| goes on to the next, and so does
-anything inside parentheses. A comment is a whole line starting with //
-(outside parentheses): nothing after code is ever a comment.
+anything inside parentheses. A comment is // and a space, to the end of the
+line, or a whole line starting with //. The space tells it from a path
+(//nas/share); an address (https://...) has its // inside a word. In
+parentheses // is only text, since a command may have one of its own (jq's).
 
 In a word, quotes ("..." or '...') keep spaces and operators as text and are
 taken off; a {field} or [glob] is kept whole, spaces and all.
@@ -112,7 +114,7 @@ class Reader:
                 line_start = True
             elif char in " \t\r":
                 self.take()
-            elif line_start and self.depth == 0 and self.text.startswith("//", self.at):
+            elif self.depth == 0 and self.text.startswith("//", self.at) and (line_start or self.peek(2) in " \t\r\n"):
                 while self.peek() not in ("", "\n"):
                     self.take()
             else:
