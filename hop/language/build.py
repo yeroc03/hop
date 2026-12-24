@@ -55,6 +55,11 @@ def for_compose(text: str) -> str:
     return text.replace("$", "$$")
 
 
+def as_typed(text: str) -> str:
+    """for_compose, undone: a value from a compose file as the .hop has it."""
+    return text.replace("$$", "$")
+
+
 def command(words: list[str]) -> str:
     """Words as one of hopper's command lines, quoted only where its split needs it."""
     return " ".join(blueprint.quote(word) for word in words)
@@ -151,7 +156,7 @@ class Builder:
         if processor.kind in contract.WHOLE:
             return processor.kind               # all, none: a command in a word
         arguments = for_compose(command(processor.arguments))
-        return " ".join(part for part in (processor.source, arguments) if part)
+        return " ".join(part for part in (blueprint.quote(processor.source), arguments) if part)
 
     def folder_sources(self, hopper) -> list[str]:
         """The folders and files its code comes from, named by their paths."""
@@ -173,10 +178,12 @@ class Builder:
     # -- phase 3: pipes -------------------------------------------------------------------------
 
     def pipes(self, plan: Plan) -> None:
+        pipes = plan.pipes
+        at = plan.aside_pipe                # the pipe being made, for the error
         try:
             if plan.aside_pipe is not None:
                 edits.connect_aside(self.stack, plan.name, plan.aside_pipe.taker)
-            pipes = plan.pipes
+            at = pipes[0] if pipes else at
             if len(pipes) == 1 and not pipes[0].globs:
                 edits.connect(self.stack, plan.name, pipes[0].taker)
             else:
@@ -184,8 +191,7 @@ class Builder:
                 for pipe in sorted(pipes, key=lambda pipe: order.index(pipe.taker)):
                     edits.fan_out(self.stack, plan.name, pipe.taker)
         except EditError as error:
-            line = (plan.aside_pipe or plan.pipes[0]).line
-            raise self.fail(f"can't join #{plan.name} to what it feeds: {error}", line) from None
+            raise self.fail(f"can't join #{plan.name} to what it feeds: {error}", at.line) from None
 
     # -- phase 4: move's rules ------------------------------------------------------------------
 

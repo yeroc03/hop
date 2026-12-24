@@ -350,6 +350,15 @@ class ErrorTests(unittest.TestCase):
         self.assertError("stack s\n<NOPE>\n$r = <NOPE>\n$in = $r(in)\n#a = (@move)\n$in > #a\n",
                          "2: <NOPE> is required, and stack.env gives it no value")
 
+    def test_a_processor_s_folder_with_a_space_is_one_word(self):
+        made = compiled(HEAD + '@mine = "/volume2/x/my code"\n#a = (@mine(--fast))\n$in > #a\n').stack.hopper("a")
+        self.assertEqual(made.words, ["/volume2/x/my code", "--fast"])
+
+    def test_a_pipe_that_cant_be_made_is_cited_at_its_own_line(self):
+        text = HEAD + "@f = filebot:v1\n#a = (@f)\n#b = (@move)\n#c = (@move)\n#d = (@move)\n" \
+                      "$in > #a\n#a 2| #d > $out 2> $root\n#a | #b\n#a | #c\n"
+        self.assertTrue(errors(text)[0].startswith("12: can't join #a to what it feeds"), errors(text))
+
     def test_a_dollar_in_a_folder_is_an_error(self):
         """compose would read a variable there, and the hopper fill another folder."""
         for text, at in (("$books = /volume2/bo$oks\n", "5:10"), ("$sold = $out(so$ld)\n", "5:14"),
@@ -562,6 +571,63 @@ class PrintingTests(unittest.TestCase):
                 again = compiled(printed, file=hop.name)
                 self.assertEqual(again.text.splitlines()[1:], first.text.splitlines()[1:], printed)
                 self.assertNotIn("not said in hop", printed)
+
+    def round_trip(self, text: str) -> tuple[str, str]:
+        """A compose file printed as hop, and that compiled back onto it: (the hop, the file)."""
+        printed = print_hop(read_stack(text), compose=ComposeFile(text))
+        return printed, compile_hop(printed, onto=text).text
+
+    def test_a_dollar_in_an_argument_comes_back_as_it_was(self):
+        """hop doubles each $ for compose, so the printer has to halve it, or each Apply doubles it again."""
+        for parts in ("@run(*.jpg 'A=\"$B\" rembg {file}')", "@move +print(\"$5\")", "@move(*.$x)"):
+            with self.subTest(parts):
+                file = compiled(HEAD + f"@run = ffmpeg:v1\n+print = print:v1\n#a = ({parts})\n$in > #a > $out\n").text
+                self.assertIn("$$", file)
+                printed, back = self.round_trip(file)
+                self.assertNotIn("$$", printed)
+                self.assertEqual(back, file)
+                self.assertEqual(compiled(printed).stack.hoppers[0].process, read_stack(file).hoppers[0].process)
+
+    def test_a_compose_variable_in_an_argument_stays_in_the_file(self):
+        """hop can't say one: it's named in a comment, and left as it is in the file."""
+        file = compiled(HEAD + "@run = ffmpeg:v1\n+p = print:v1\n#a = (@run(x --key KEY) +p(KEY))\n$in > #a\n").text \
+            .replace("KEY", "${KEY}")
+        printed, back = self.round_trip(file)
+        self.assertEqual(back, file)
+        for setting in ("HOPPER_PROCESS", "HOPPER_POSTPROCESS"):
+            self.assertIn(f"//   a's {setting} names a compose variable: ${{KEY}}", printed)
+
+    def test_every_rule_into_one_hopper_is_printed(self):
+        file = compiled(HEAD + "#a = (@move)\n#b = (@move)\n#c = (@move)\n$in > #a\n#a *.pdf | #b > $out\n"
+                               "#a *.jpg | #c > $out\n#a *.txt | #b\n").text
+        printed, back = self.round_trip(file)
+        self.assertEqual([line for line in printed.splitlines() if line.startswith("#a *")],
+                         ["#a *.pdf | #b > $x_out 2> $x_unprocessed", "#a *.jpg | #c > $x_out 2> $x_unprocessed",
+                          "#a *.txt | #b"])
+        self.assertEqual(back, file)
+
+    def test_a_workspace_set_by_hand_stays_in_the_file(self):
+        file = compiled(HEAD + "#a = (@move)\n#b = (@move)\n$in > #a | #b > $out\n").text
+        by_hand = file.replace("/volume2/x/.hopper/b", "/volume2/x/.work/b")
+        self.assertNotEqual(by_hand, file)
+        printed, back = self.round_trip(by_hand)
+        self.assertEqual(back, by_hand)
+        self.assertIn("//   b's HOPPER_WORKSPACE, /volume2/x/.work/b", printed)
+        self.assertNotIn("WORKSPACE", self.round_trip(file)[0])                 # hop's own needs no note
+
+    def test_folders_in_no_share_are_said(self):
+        file = compiled(HEAD + "#a = (@move)\n$in > #a > $out 2> $root\n#a *.pdf > $out\n").text \
+            .replace("OUTPUT: /volume2/x/out", "OUTPUT: /mnt/out").replace("UNPROCESSED: /volume2/x", "UNPROCESSED: /mnt/un")
+        printed, _ = self.round_trip(file)
+        self.assertNotIn("None", printed)
+        for said in ("a's output, /mnt/out, in no share", "a's unprocessed folder, /mnt/un, in no share"):
+            self.assertIn(f"//   {said}", printed)
+
+    def test_a_word_hop_would_misread_is_quoted(self):
+        for word in ("a{b", "[x", "}{", "it's", "a b"):
+            with self.subTest(word):
+                file = compiled(HEAD + f'@f = ffmpeg:v1\n#a = (@f("{word}"))\n$in > #a\n').text
+                self.assertEqual(self.round_trip(file)[1], file)
 
     def test_a_hop_file_is_told_from_a_compose_file_by_its_first_line(self):
         self.assertTrue(looks_like_hop("// notes\n\nstack media\n"))

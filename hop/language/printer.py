@@ -39,8 +39,12 @@ from .. import blueprint
 from ..compose import ComposeFile
 from ..model import Hopper, Stack
 from . import preprocessor
+from .build import as_typed
+from .mistakes import HopError
+from .tokens import tokens
 
 VARIABLE = re.compile(r"^\$\{(?P<name>[A-Za-z_][A-Za-z0-9_]*)(?:(?P<how>:-|:\?)(?P<default>[^}]*))?\}")
+NAMES_ONE = re.compile(r"(?<!\$)\$(?!\$)")    # a compose variable somewhere: a $ by itself, not $$
 SPECIAL = re.compile(r"""[\s()>|,;"'#]""")
 FOLLOWS = "{parent}/{name}"                 # move's destination for a folder with no template
 
@@ -52,9 +56,17 @@ def print_hop(stack: Stack, file: str | None = None, compose: ComposeFile | None
 
 def quote(word: str) -> str:
     """A word as hop reads it back: in double quotes when it has to be."""
-    if word and not SPECIAL.search(word) and word[0] not in "$@#+^<":
+    if word and not SPECIAL.search(word) and word[0] not in "$@#+^<" and closed(word):
         return word
     return '"' + word.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def closed(word: str) -> bool:
+    """Whether every { and [ in a word closes, as hop reads it."""
+    try:
+        return bool(tokens(f"({word})"))
+    except HopError:
+        return False
 
 
 UNNAMED = "stack"                 # a stack whose file has no name: (hop needs one)
@@ -76,18 +88,25 @@ def source_as_hop(source: str, variable: str) -> str:
 def own_settings(environment: dict[str, str | None]) -> tuple[dict[str, str], list[str]]:
     """A hopper's own settings as hop says them (NAME=value in its parentheses):
     its environment but for hopper's settings and what the stack's env file
-    gives every container, $$ read back as $. Those naming a compose variable
-    hop can't say; their names come second."""
+    gives every container, $$ read back as $. Those naming a compose variable, or
+    of several lines, hop can't say; their names come second."""
     known = set(blueprint.SETTINGS) | {name for name, *_ in blueprint.CONTAINER_VARIABLES}
     said, unsaid = {}, []
     for name, value in environment.items():
         if name in known or value is None:
             continue
-        if re.search(r"(?<!\$)\$(?!\$)", value):
+        if NAMES_ONE.search(value) or "\n" in value:
             unsaid.append(name)
         else:
-            said[name] = value.replace("$$", "$")
+            said[name] = as_typed(value)
     return said, unsaid
+
+
+def workspace_by_hand(hopper: Hopper) -> bool:
+    """Whether a hopper's workspace is somewhere hop wouldn't have put it, and has no way to say."""
+    if hopper.workspace is None:
+        return False
+    return hopper.share is None or hopper.workspace != f"{hopper.share.path}/{blueprint.WORKSPACE_FOLDER}/{hopper.name}"
 
 
 def slug(text: str) -> str:
@@ -203,11 +222,13 @@ class Printer:
         parts = [self.processor(hopper)]
         steps = self.read_steps(hopper)
         for step in steps:
-            parts.append(self.step(step))
+            parts.append(self.step(hopper, step))
         if self.feeding(hopper) and not any(step.source.kind == contract.STANDARD
                                             and step.source.name == blueprint.DELETE_STEP for step in steps):
             self.unsaid.append(f"{hopper.name} keeps what it takes from its chain folder (no delete): "
                                "hop's | and 2| always delete")
+        if workspace_by_hand(hopper):
+            self.unsaid.append(f"{hopper.name}'s HOPPER_WORKSPACE, {hopper.workspace}")
         parameters, settings = preprocessor.written(self.settings(hopper))
         if parameters:
             parts.insert(0, self.call("^" + preprocessor.BASE, parameters))
@@ -219,6 +240,7 @@ class Printer:
         if command is None:
             self.unsaid.append(f"{hopper.name}'s HOPPER_PROCESS, which hopper can't read")
             return "@move"
+        arguments = self.arguments(hopper, blueprint.PROCESS, command)
         if command.source.kind == contract.STANDARD:
             if command.written in contract.WHOLE:
                 return f"@{command.written}"
@@ -229,7 +251,15 @@ class Printer:
         source = str(command.source)
         if source not in self.processors:
             self.processors[source] = self.unique_declared(slug(command.name), self.processors)
-        return self.call(f"@{self.processors[source]}", command.arguments)
+        return self.call(f"@{self.processors[source]}", arguments)
+
+    def arguments(self, hopper: Hopper, setting: str, command: contract.Command) -> list[str]:
+        """A command's arguments as the .hop has them. One naming a compose variable is printed as
+        its text, which isn't what it means: hop can't say that."""
+        for word in command.arguments:
+            if NAMES_ONE.search(word):
+                self.unsaid.append(f"{hopper.name}'s {setting} names a compose variable: {word}")
+        return [as_typed(word) for word in command.arguments]
 
     def unique_declared(self, name: str, declared: dict[str, str]) -> str:
         found, n = name, 2
@@ -244,13 +274,14 @@ class Printer:
             self.unsaid.append(f"{hopper.name}'s HOPPER_POSTPROCESS, which hopper can't read")
             return ()
 
-    def step(self, step: contract.Command) -> str:
+    def step(self, hopper: Hopper, step: contract.Command) -> str:
+        arguments = self.arguments(hopper, blueprint.POSTPROCESS, step)
         if step.source.kind == contract.STANDARD:
-            return self.call(f"+{step.name}", step.arguments)
+            return self.call(f"+{step.name}", arguments)
         source = str(step.source)
         if source not in self.steps:
             self.steps[source] = self.unique_declared(slug(step.name), self.steps)
-        return self.call(f"+{self.steps[source]}", step.arguments)
+        return self.call(f"+{self.steps[source]}", arguments)
 
     @staticmethod
     def call(name: str, arguments) -> str:
@@ -260,7 +291,8 @@ class Printer:
         if self.compose is None or not hopper.service:
             return {}
         said, unsaid = own_settings(self.compose.environment(hopper.service))
-        self.unsaid += [f"{hopper.name}'s {name}, which names a compose variable" for name in unsaid]
+        self.unsaid += [f"{hopper.name}'s {name}, which names a compose variable or has several lines"
+                        for name in unsaid]
         return said
 
     # -- the graph -------------------------------------------------------------------------------
@@ -310,18 +342,22 @@ class Printer:
             given = self.folder(str(output), template)
             if given:
                 line += f" > {given}"
+            else:
+                self.unsaid.append(f"{hopper.name}'s output, {output}, in no share")
         aside = hopper.unprocessed_folder
         if hopper.unprocessed and aside is not None and not self.is_chain(aside):
             given = self.folder(str(aside))
             if given:
                 line += f" 2> {given}"
+            else:
+                self.unsaid.append(f"{hopper.name}'s unprocessed folder, {aside}, in no share")
         return [line, *rules.get("lines", [])]
 
     def move_rules(self, hopper: Hopper) -> list[blueprint.Rule] | None:
         command = hopper.command
         if command is None or command.source.kind != contract.STANDARD or command.written in contract.WHOLE:
             return None
-        return blueprint.move_rules(list(command.arguments))
+        return blueprint.move_rules([as_typed(word) for word in command.arguments])
 
     def branch_globs(self, feeder_name: str, branch: str) -> list[str] | None:
         feeder = self.stack.hopper(feeder_name)
@@ -345,13 +381,18 @@ class Printer:
         if len(rules) == 1 and not rules[0].globs and rules[0].destination:
             return {"output template": rules[0].destination}
         found = []
+        printed = set()                     # the takers whose own line, with their first globs, is there
         output = hopper.output_folder
         for rule in rules:
             destination = rule.destination or FOLLOWS
             branch = destination.split("/", 1)[0]
+            globs = " ".join(quote(g) for g in rule.globs) or "*"
             if branch in takers and destination == f"{branch}/{FOLLOWS}":
-                if self.feeding(takers[branch])[0].feeder == hopper.label:
+                if branch in printed:
+                    found.append(f"#{hopper.name} {globs} | #{branch}")
+                elif self.feeding(takers[branch])[0].feeder == hopper.label:
                     found += self.lines(takers[branch])     # its taker's line, in the rules' order
+                    printed.add(branch)
                 continue
             if self.is_chain(output):
                 self.unsaid.append(f"{hopper.name}'s rule {' '.join(rule.globs) or '*'} -> {destination}, "
@@ -363,7 +404,10 @@ class Printer:
                 folder, template = f"{output}/{destination[:-len(FOLLOWS) - 1]}", None
             else:
                 folder, template = str(output), destination
-            given = self.folder(folder, template)
-            globs = " ".join(quote(g) for g in rule.globs) or "*"
+            given = self.folder(folder, template) if output is not None else None
+            if given is None:
+                why = "in no share" if output is not None else "without an input to go from"
+                self.unsaid.append(f"{hopper.name}'s rule {globs} -> {destination}, {why}")
+                continue
             found.append(f"#{hopper.name} {globs} > {given}")
         return {"lines": found}

@@ -8,6 +8,17 @@
   another file.
 - A `$` in a folder's name is an error. compose would read a variable there, so the hopper filled another folder,
   and nothing said so.
+- **A stack printed as hop, and that applied to its file (hopper-yard's hop tab), leaves the file as it was.**
+  - A `$` in an argument was doubled each time: `"$XDG_CACHE_HOME"` became `"$$XDG_CACHE_HOME"`, and the command
+    was given the wrong text.
+  - A compose variable in an argument (`${KEY}`) became its text. hop can't say one, so it's named in a comment,
+    and stays in the file.
+  - Of several rules into one hopper (`#a *.pdf | #b` and `#a *.txt | #b`) only the first was printed.
+  - A workspace set by hand went, and nothing said so. It's named in a comment, and stays in the file.
+  - An output or unprocessed folder in no share is named in a comment.
+  - A word with a `{` or `[` that never closes is quoted, so that it can be read back.
+- A processor's folder with a space in its path is one word to hopper.
+- A pipe that can't be made is cited at its own line, when the hopper has a `2|` too.
 
 ## 0.3.0
 

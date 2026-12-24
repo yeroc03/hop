@@ -32,13 +32,13 @@ from ..compose import ComposeFile
 from ..model import Mount, Stack
 from ..templates import DEFAULT_SETUP, Setup
 from ..translate import read_stack, write_stack
-from .build import Built, build, for_compose
+from .build import Built, as_typed, build, for_compose
 from .checks import check, read_values
 from .facts import gather
 from .mistakes import HopError, Mistake
 from .names import Names, resolve
 from .parse import parse
-from .printer import UNNAMED, own_settings
+from .printer import UNNAMED, own_settings, workspace_by_hand
 from .tokens import tokens
 
 __all__ = ["Compiled", "HopError", "Mistake", "compile_hop", "looks_like_hop"]
@@ -201,11 +201,21 @@ def keep_as_written(stack: Stack, before: Stack) -> None:
     """What the .hop says as the file already does, in other words, keeps the
     file's words: an output written relative to the input (sorted), or left to
     hopper's default, is the same folder as the absolute path hop writes; a
-    processor left unset is hopper's move, which hop always names."""
+    processor left unset is hopper's move, which hop always names. And what hop
+    has no words for stays: a workspace set by hand, a compose variable in an
+    argument (printed as its text, which is how the .hop gives it back)."""
     old_by_service = {old.service: old for old in before.hoppers}
     for hopper in stack.hoppers:
         old = old_by_service.get(hopper.service)
-        if old is None or old.input != hopper.input:
+        if old is None:
+            continue
+        if workspace_by_hand(old):
+            hopper.workspace = old.workspace
+        if typed_the_same(blueprint.PROCESS, old.process, hopper.process):
+            hopper.process = old.process
+        if typed_the_same(blueprint.POSTPROCESS, old.postprocess, hopper.postprocess):
+            hopper.postprocess = old.postprocess
+        if old.input != hopper.input:
             continue
         if old.output_folder == hopper.output_folder:
             hopper.output = old.output
@@ -213,6 +223,11 @@ def keep_as_written(stack: Stack, before: Stack) -> None:
             hopper.unprocessed = old.unprocessed
         if old.process is None and blueprint.same_meaning(blueprint.PROCESS, hopper.process, "move"):
             hopper.process = None
+
+
+def typed_the_same(setting: str, old: str | None, new: str | None) -> bool:
+    """Whether a command in the file and one from the .hop are the same words in a .hop."""
+    return old is not None and new is not None and blueprint.same_meaning(setting, as_typed(old), as_typed(new))
 
 
 def write(built: Built, file: str, setup: Setup) -> str:
