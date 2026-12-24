@@ -27,18 +27,20 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 from typing import Callable
 
-from .. import blueprint
+from hopper.spec import contract
+
+from .. import blueprint, variables
 from ..compose import ComposeFile
-from ..model import Mount, Stack
+from ..model import Hopper, Mount, Stack
 from ..templates import DEFAULT_SETUP, Setup
 from ..translate import read_stack, write_stack
-from .build import Built, build, for_compose
+from .build import Built, as_typed, build, for_compose
 from .checks import check, read_values
 from .facts import gather
 from .mistakes import HopError, Mistake
 from .names import Names, resolve
 from .parse import parse
-from .printer import UNNAMED, own_settings
+from .printer import own_settings, print_hop, workspace_by_hand
 from .tokens import tokens
 
 __all__ = ["Compiled", "HopError", "Mistake", "compile_hop", "looks_like_hop"]
@@ -104,8 +106,12 @@ def compile_hop(text: str, file: str = "stack.hop", folder: Path | None = None,
     built = build(names, facts, str(Path(file).with_suffix(".yaml")), setup)
     mistakes += built.mistakes
     mistakes += check(built.stack, names, facts, values)
+    if onto is None:
+        text = write(built, file, setup)
+    else:
+        text, changed = write_onto(built, onto, setup)
+        mistakes += changed
     mistakes.sort(key=lambda mistake: (mistake.line or 0))
-    text = write(built, file, setup) if onto is None else write_onto(built, onto, setup)
     return Compiled(text, built.stack, mistakes)
 
 
@@ -132,42 +138,119 @@ def required_values(names: Names, values: dict[str, str], env_file: str) -> None
         raise HopError(errors)
 
 
-def write_onto(built: Built, text: str, setup: Setup) -> str:
-    """The stack written into a compose file that's there, in place
-    (translate.write_stack): hoppers it no longer has removed, new ones added,
-    settings changed where they differ. A hopper's own settings are set; one
-    the .hop no longer says goes, unless hop couldn't have said it (it names a
-    compose variable). Everything else in the file stays as it was, comments
-    and all."""
-    stack = built.stack
+def write_onto(built: Built, text: str, setup: Setup) -> tuple[str, list[Mistake]]:
+    """The stack written into a compose file that's there, in place (translate.write_stack), and
+    what's worth knowing about it.
+
+    Three are compared, as git merges: the file, what hop said of it (as_hop_says), and what the
+    .hop says now. Where the last two are the same nobody edited anything, and the file's own words
+    stay, whether hop has words for them or not. Only what was edited is written."""
+    stack, before = built.stack, read_stack(text)
+    was = as_hop_says(text, before, setup)
     stack.source = text
-    services_before = set(ComposeFile(text).service_names())
-    before = read_stack(text)
-    keep_as_written(stack, before)
-    if before.name is None and stack.name == UNNAMED:
-        stack.name = None                    # a file without a name: the printer's stand-in
+    if stack.name == was.stack.name:
+        stack.name = before.name
+    mistakes: list[Mistake] = []
+    there = [hopper for hopper in stack.hoppers if before.has_hopper(hopper.name)]
+    for hopper in there:
+        old = before.hopper(hopper.name)
+        hopper.service = old.service
+        keep_folders(hopper, was.stack.hopper(hopper.name), old)
+        mistakes += keep_workspace(hopper, was.stack.hopper(hopper.name), old)
+        mistakes += keep_commands(hopper, was.stack.hopper(hopper.name), old)
     compose = ComposeFile(write_stack(stack, setup))
-    old_by_service = {old.service: old for old in before.hoppers}
+    for hopper in there:
+        move_mounts(compose, hopper, before.hopper(hopper.name), was.stack.hopper(hopper.name))
     for hopper in stack.hoppers:
-        settings = built.settings.get(hopper.name, {})
-        now = compose.environment(hopper.service)
-        if hopper.service in old_by_service:
-            move_mounts(compose, hopper, old_by_service[hopper.service])
-        if hopper.service in services_before:
-            said, _ = own_settings(now)
-            for name in said.keys() - settings.keys():
-                compose.set_variable(hopper.service, name, None)
-        for name, value in settings.items():
-            if now.get(name) != for_compose(value):         # the same value keeps its quoting and lines
-                compose.set_variable(hopper.service, name, for_compose(value))
-    return compose.text()
+        set_own(compose, hopper.service, built.settings.get(hopper.name, {}), was.settings.get(hopper.name, {}))
+    return compose.text(), mistakes
 
 
-def move_mounts(compose: ComposeFile, hopper, old) -> None:
+def as_hop_says(text: str, stack: Stack, setup: Setup) -> Built:
+    """A compose file's stack as hop says it: printed, and compiled back. What hop has no words for
+    isn't there. A file whose printed form doesn't compile is taken to say what it says."""
+    compose = ComposeFile(text)
+    try:
+        program = parse(tokens(print_hop(stack, compose=compose)))
+        names = resolve(program)
+        return build(names, gather(program, names), stack.file or "", setup)
+    except HopError:
+        return Built(stack, {hopper.name: own_settings(compose.environment(hopper.service))[0]
+                             for hopper in stack.hoppers})
+
+
+def keep_folders(hopper: Hopper, was: Hopper, old: Hopper) -> None:
+    """The file's own words for each folder the .hop still says, or says in other words (left to
+    hopper's default, or written beside the input: sorted)."""
+    if hopper.input == was.input:
+        hopper.input = old.input
+    for name in ("output", "unprocessed"):
+        new, before = getattr(hopper, name), getattr(old, f"{name}_folder")
+        if new != getattr(was, name) and getattr(hopper, f"{name}_folder") != before:
+            continue                                    # edited
+        setattr(hopper, name, getattr(old, name))
+        if new is not None and getattr(hopper, f"{name}_folder") != before:
+            setattr(hopper, name, new)                  # it was beside the input (sorted), which has moved
+
+
+def keep_workspace(hopper: Hopper, was: Hopper, old: Hopper) -> list[Mistake]:
+    """hop has no words for a workspace: one set by hand stays, unless the hopper has left its share."""
+    by_hand = workspace_by_hand(old)
+    if by_hand and old.share and old.share != hopper.share and old.share.holds(PurePosixPath(old.workspace)):
+        return [Mistake("warning", f"#{hopper.name}'s HOPPER_WORKSPACE, {old.workspace}, was in the share "
+                                   "it left: it has hopper's own again")]
+    if by_hand or hopper.workspace == was.workspace:
+        hopper.workspace = old.workspace
+    return []
+
+
+def keep_commands(hopper: Hopper, was: Hopper, old: Hopper) -> list[Mistake]:
+    """The file's own words for the processor and the steps, when the .hop still says them. In one
+    that was edited, the compose variables the file has stay. A warning when it had anything else
+    hop can't say, since the edit replaces that."""
+    mistakes = []
+    for name, setting in (("process", blueprint.PROCESS), ("postprocess", blueprint.POSTPROCESS)):
+        new, said, there = getattr(hopper, name), getattr(was, name), getattr(old, name)
+        if blueprint.same_meaning(setting, new, said) or blueprint.same_meaning(setting, new, there):
+            setattr(hopper, name, there)
+            continue
+        setattr(hopper, name, with_variables(new, there))
+        if there and not blueprint.same_meaning(setting, with_variables(said, there), there):
+            mistakes.append(Mistake("warning", f"#{hopper.name}'s {setting} in the file, `{' '.join(there.split())}`, "
+                                               "said something hop can't: this edit replaces all of it"))
+    return mistakes
+
+
+def with_variables(new: str | None, old: str | None) -> str | None:
+    """A command from the .hop, each argument that's a compose variable in the file made one again:
+    in a .hop ${KEY} is text, so its $ was doubled."""
+    try:
+        words = [word for command in contract.split_commands(old or "") for word in command[1:]]
+    except contract.ContractError:
+        return new
+    for word in words:
+        if new and variables.names(word):
+            as_text = for_compose(blueprint.quote(as_typed(word)))
+            new = re.sub(rf"(?<!\S){re.escape(as_text)}(?=[\s;]|$)", lambda _: blueprint.quote(word), new)
+    return new
+
+
+def set_own(compose: ComposeFile, service: str, settings: dict[str, str], was: dict[str, str]) -> None:
+    """A hopper's own settings: the ones the .hop says otherwise than it did are set, and the ones
+    it no longer says go."""
+    there = compose.environment(service)
+    for name in was.keys() - settings.keys():
+        compose.set_variable(service, name, None)
+    for name, value in settings.items():
+        if value != was.get(name) and there.get(name) != for_compose(value):
+            compose.set_variable(service, name, for_compose(value))
+
+
+def move_mounts(compose: ComposeFile, hopper: Hopper, old: Hopper, was: Hopper) -> None:
     """An existing hopper's shares follow its folders: a share it mounted for a
     folder it no longer has (a misspelled one, corrected in the .hop) is
     replaced where it was by the one its folders are in now, or taken out;
-    one they need that's missing is added. Only mounts at their own path are
+    one the edit needs that's missing is added. Only mounts at their own path are
     shares; and only a share that held one of the hopper's old folders and
     holds none of its new ones is replaced, so a mount added by hand for
     something else stays."""
@@ -185,7 +268,8 @@ def move_mounts(compose: ComposeFile, hopper, old) -> None:
     present = [(index, Mount(source, target).source) for index, (source, target)
                in enumerate(compose.volumes(hopper.service))]
     own = {source for _, source in present}
-    missing = [source for source in needed if source not in own]
+    edited = [mount for mount in hopper.mounts if mount not in was.mounts]
+    missing = [mount.source for mount in edited if mount.source == mount.target and mount.source not in own]
     stale = [index for index, source in present
              if source not in needed and any(holds(source, folder) for folder in before)
              and not any(holds(source, folder) for folder in after)]
@@ -195,24 +279,6 @@ def move_mounts(compose: ComposeFile, hopper, old) -> None:
         compose.remove_volume(hopper.service, index)
     for source in missing[len(stale):]:
         compose.add_volume(hopper.service, f"{source}:{source}")
-
-
-def keep_as_written(stack: Stack, before: Stack) -> None:
-    """What the .hop says as the file already does, in other words, keeps the
-    file's words: an output written relative to the input (sorted), or left to
-    hopper's default, is the same folder as the absolute path hop writes; a
-    processor left unset is hopper's move, which hop always names."""
-    old_by_service = {old.service: old for old in before.hoppers}
-    for hopper in stack.hoppers:
-        old = old_by_service.get(hopper.service)
-        if old is None or old.input != hopper.input:
-            continue
-        if old.output_folder == hopper.output_folder:
-            hopper.output = old.output
-        if old.unprocessed_folder == hopper.unprocessed_folder:
-            hopper.unprocessed = old.unprocessed
-        if old.process is None and blueprint.same_meaning(blueprint.PROCESS, hopper.process, "move"):
-            hopper.process = None
 
 
 def write(built: Built, file: str, setup: Setup) -> str:

@@ -126,6 +126,12 @@ class Names:
     notes: list[Mistake] = field(default_factory=list)
 
 
+def no_dollar(text: str, token: Token) -> None:
+    """A folder's path, and a <NAME>'s default, go into the compose file as they are."""
+    if "$" in text.replace("$$", ""):
+        raise error_at(f"compose would read a variable at the $ in {text}: write $$ for a dollar sign", token)
+
+
 def resolve(program: Program, find_processor: Callable[[str], str | None] | None = None) -> Names:
     return Resolver(program, find_processor).run()
 
@@ -231,6 +237,8 @@ class Resolver:
             return self.variables[name]
         declaration = self.declared["variable"][name]
         value = declaration.value
+        if value is not None:
+            no_dollar(value.text, value)
         self.variables[name] = Variable(name, value.text if value is not None else None, declaration.name.line)
         return self.variables[name]
 
@@ -262,6 +270,7 @@ class Resolver:
             raise error_at(f"no trailing slash: {path.rstrip('/')}", value)
         if ".." in path.split("/") or "{" in path or "}" in path:
             raise error_at(f"a root is a plain path: {value.raw}", value)
+        no_dollar(path, value)
         return path
 
     def inside(self, name: Token, call: Call) -> Folder:
@@ -285,6 +294,7 @@ class Resolver:
         parts = tuple(where.split("/")) if where else ()
         if any(part in ("", ".", "..") for part in parts):
             raise error_at(f"{path} isn't a plain relative path (no empty parts, . or ..)", argument)
+        no_dollar(where, argument)
         return Folder(name.text, outer.root, outer.root_name, outer.parts + parts, template,
                       name.line, name.column)
 

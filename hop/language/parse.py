@@ -30,6 +30,7 @@ from .tokens import NAMED, SIGILS, Token
 # Each keyword, and the Statement method that reads it: two have a second spelling.
 KEYWORDS = {"stack": "stack", "name": "stack", "env": "env", "environment": "env", "default": "default"}
 SETTING = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
+FILE_NAME = re.compile(r"[\w./][\w ./+@-]*")         # an env file's, which means nothing else in YAML
 WHAT = {"hopper": "a hopper", "folder": "a folder", "processor": "a processor", "step": "a step",
         "preprocessor": "a preprocessor", "variable": "a stack variable"}
 
@@ -202,7 +203,10 @@ class Statement:
         first = self.take()
         if self.program.env is not None:
             raise error_at(f"the env file is already {self.program.env.text}", first)
-        self.program.env = self.expect(("word",), f"{first.text} is followed by the env file's name (stack.env)")
+        file = self.expect(("word",), f"{first.text} is followed by the env file's name (stack.env)")
+        if not FILE_NAME.fullmatch(file.text):
+            raise error_at(f"{file.raw} can't be an env file's name: letters, digits, spaces and . / _ - + @", file)
+        self.program.env = file
         self.nothing_more("the env file's name")
 
     def default(self) -> None:
