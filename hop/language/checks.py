@@ -1,11 +1,8 @@
 """Stage 6: the checks, cited by .hop line.
 
-A stack's checks (checks.check_stack) run as they are, on a resolved
-copy of the stack: every ${NAME} filled in from the env files, as compose will
-fill them, so a share spelled two ways (${BOOKS:-/volume2/books} and
-/volume2/books) is one share. Their messages are then put in .hop's words: a
-folder's path becomes its $name, and each problem is cited at the line of the
-hopper (or folder) it's about.
+A stack's rules (rules.check) are asked of the .stack, with every variable in its folders filled
+in from the env files. Their messages are then put in .hop's words: a folder's path becomes
+its $name, and each problem is cited at the line of the hopper (or folder) it's about.
 
 Then .hop's own checks, which only a .hop can know:
 
@@ -23,17 +20,19 @@ import copy
 import re
 from fnmatch import fnmatchcase
 
-from .. import checks, variables
+from hopper.spec.design import Design
+
+from .. import rules, variables
 from ..model import Mount, Stack
 from .facts import Facts, Rule
 from .mistakes import Mistake
 from .names import Names
 
 
-def check(stack: Stack, names: Names, facts: Facts, values: dict[str, str]) -> list[Mistake]:
+def check(design: Design, names: Names, facts: Facts, values: dict[str, str]) -> list[Mistake]:
     sources = SourceMap(names, facts, values)
-    found = [Mistake("problem", sources.words(problem.message), sources.line(problem))
-             for problem in checks.check_stack(resolved_copy(stack, values))]
+    found = [Mistake(problem.level, sources.words(problem.message), sources.line(problem))
+             for problem in rules.check(design, values)]
     return found + overlapping_globs(facts) + unpinned(facts) + taking_leftovers(facts)
 
 
@@ -63,7 +62,7 @@ class SourceMap:
             for path in (variables.fill_known(folder.path, values), folder.path):
                 self.paths.setdefault(path, (folder.name, folder.line))
 
-    def line(self, problem: checks.Problem) -> int | None:
+    def line(self, problem: rules.Problem) -> int | None:
         for name in problem.hoppers:
             if name in self.hoppers:
                 return self.hoppers[name]

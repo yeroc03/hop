@@ -23,7 +23,7 @@ from pathlib import PurePosixPath
 
 from hopper.spec import contract, folders
 from hopper.spec.contract import ContractError
-from hopper.spec.graph import Graph, Node
+from hopper.spec.old_graph import Graph, Node
 
 from . import blueprint
 

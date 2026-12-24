@@ -6,10 +6,13 @@ check_stack runs them all. These are the group's rules (one watcher per
 folder, no circles, broken pipes ...). Whether one hopper's own settings are
 right is hopper's to say: on Check, hopper-yard will ask `hopper check` in the
 hopper image (design rule 3), which isn't done here yet.
+
+rules.py asks the same of a .stack, by its graph, in the same words. These are asked of a compose
+file, and go when that's read into a .stack too. Between the two there's one difference: here
+folders in two shares are always a problem, whatever the hopper's staging.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 
 from . import blueprint
@@ -17,14 +20,7 @@ from hopper.spec import folders
 
 from .compose import project_name_problem
 from .model import STACK_FOLDER, Hopper, Stack
-
-
-@dataclass
-class Problem:
-    """Something that stops a stack from being deployed."""
-    message: str
-    hoppers: list[str] = field(default_factory=list)    # the hoppers to mark on the board
-    folder: str | None = None                           # the folder to mark, if it's about one
+from .rules import Problem
 
 
 def check_stack(stack: Stack) -> list[Problem]:

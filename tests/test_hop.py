@@ -524,8 +524,9 @@ class ProblemTests(unittest.TestCase):
 
     def test_the_checks_problems_are_cited_in_hops_words(self):
         text = HEAD + "$y = /volume2/y\n$yo = $y(o)\n#a = (@move)\n#b = (@move)\n$in > #a | #b > $yo\n"
-        self.assertEqual(said(text, "problem"),
-                         ["9: b's folders span shares (x, y): files move by rename, which can't cross shares"])
+        self.assertEqual((said(text, "problem"), said(text, "warning")),
+                         ([], ["9: b gets its files from the share $root and puts them in $y: each may be copied in full, "
+                               "as a reflink can't go from one share to another (staging copy says you know)"]))
         text = HEAD + "#a = (@move)\n#b = (@move)\n$in > #a\n$in > #b\n"
         self.assertEqual(said(text, "problem"), ["7: a and b all watch $in: only one hopper may watch a "
                                                  "folder (a splitter can fan it out)"])

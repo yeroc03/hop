@@ -19,7 +19,7 @@ from pathlib import PurePosixPath
 from typing import Any, Mapping
 
 from hopper.spec import folders, move
-from hopper.spec.graph import tidy
+from hopper.spec.old_graph import tidy
 
 from .language.checks import resolved_copy
 from .model import Hopper, Stack

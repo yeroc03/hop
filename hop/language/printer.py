@@ -33,7 +33,7 @@ from functools import cached_property
 from pathlib import PurePosixPath
 
 from hopper.spec import contract, folders
-from hopper.spec.graph import UNPROCESSED, Edge, Graph
+from hopper.spec.old_graph import UNPROCESSED, Edge, Graph
 
 from .. import blueprint, variables
 from ..compose import ComposeFile
@@ -107,7 +107,8 @@ def workspace_by_hand(hopper: Hopper) -> bool:
     """Whether a hopper's workspace is somewhere hop wouldn't have put it, and has no way to say."""
     if hopper.workspace is None:
         return False
-    return hopper.share is None or hopper.workspace != f"{hopper.share.path}/{blueprint.WORKSPACE_FOLDER}/{hopper.name}"
+    return hopper.workspace not in (f"{share.path}/{blueprint.WORKSPACE_FOLDER}/{hopper.name}"
+                                    for share in (hopper.share, hopper.share_of(hopper.output_folder)) if share)
 
 
 def slug(text: str) -> str:
