@@ -235,7 +235,9 @@ class Builder:
         (and a problem) when the folder isn't inside it."""
         hopper = self.stack.hopper(plan.name)
         if rule.taker is not None:
-            branch = self.stack.hopper(rule.taker).input_folder.relative_to(hopper.output_folder)
+            # hopper.output, not output_folder: the pipe wrote it in full, and a hopper nothing feeds
+            # (a problem, for the checks to say) has no output_folder
+            branch = self.stack.hopper(rule.taker).input_folder.relative_to(hopper.output)
             return f"{branch}/{blueprint.DEFAULT_TEMPLATE}"
         folder, output = rule.folder, plan.output
         if output is None or not output.holds(folder):

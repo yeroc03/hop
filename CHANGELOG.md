@@ -1,5 +1,12 @@
 # Changes
 
+## Unreleased
+
+- A hopper that splits files into others (`#split *.pdf | #pdfs`) with nothing feeding it is a problem, as any
+  hopper without an input is. hop crashed.
+- `env` takes a plain file's name. A glob crashed hop, and `{a}` or `"a #b"` wrote a compose file that named
+  another file.
+
 ## 0.3.0
 
 - **A comment can follow code**: `// ` (two slashes and a space) and the rest of the line, anywhere but in

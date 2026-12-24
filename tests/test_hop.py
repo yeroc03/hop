@@ -350,6 +350,15 @@ class ErrorTests(unittest.TestCase):
         self.assertError("stack s\n<NOPE>\n$r = <NOPE>\n$in = $r(in)\n#a = (@move)\n$in > #a\n",
                          "2: <NOPE> is required, and stack.env gives it no value")
 
+    def test_an_env_file_s_name_is_a_plain_one(self):
+        for name in ("*.env", "{a}.env", '"a #b"', "&a"):       # each means something else in YAML
+            with self.subTest(name):
+                self.assertEqual(errors(f"stack s\nenv {name}\n"),
+                                 [f"2:5: {name} can't be an env file's name: letters, digits, spaces and . / _ - + @"])
+        for name in ("stack.env", "../shared/home-lab.env", "/volume1/docker/.env", '"my stack.env"'):
+            with self.subTest(name):
+                self.assertIn(f"env_file: {name.strip(chr(34))} ", compiled(HEAD + f"env {name}\n#a = (@move)\n$in > #a\n").text)
+
 
 class PreprocessorTests(unittest.TestCase):
     """^: hopper's own preprocessor, its parameters as hopper's settings."""
@@ -502,6 +511,11 @@ class ProblemTests(unittest.TestCase):
         text = HEAD + "#a = (@move)\n#b = (@move)\n$in > #a\n$in > #b\n"
         self.assertEqual(said(text, "problem"), ["7: a and b all watch $in: only one hopper may watch a "
                                                  "folder (a splitter can fan it out)"])
+
+    def test_a_splitter_nothing_feeds(self):
+        text = HEAD + "#split = (@move)\n#pdfs = (@move)\n#split 2> $root\n#split *.pdf | #pdfs > $out\n"
+        self.assertIn("7: split has no input folder: connect it, or give it one", said(text, "problem"))
+        self.assertEqual(compiled(text).stack.hopper("split").process, "move\n*.pdf pdfs/{parent}/{name}")
 
     def test_overlapping_globs_are_a_warning(self):
         text = HEAD + "$a = $out(a)\n$b = $out(b)\n#s = (@move)\n$in > #s > $out\n" \
