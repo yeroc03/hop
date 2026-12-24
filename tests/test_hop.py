@@ -17,6 +17,7 @@ from helpers import STACKS, stack_text
 from hop import blueprint, checks, edits
 from hop.compose import ComposeFile
 from hop.language import HopError, compile_hop, looks_like_hop
+from hop.language.checks import resolved_copy
 from hop.language.printer import print_hop
 from hop.language.tokens import tokens
 from hop.templates import next_web_port
@@ -534,6 +535,16 @@ class ProblemTests(unittest.TestCase):
         text = HEAD + "#split = (@move)\n#pdfs = (@move)\n#split 2> $root\n#split *.pdf | #pdfs > $out\n"
         self.assertIn("7: split has no input folder: connect it, or give it one", said(text, "problem"))
         self.assertEqual(compiled(text).stack.hopper("split").process, "move\n*.pdf pdfs/{parent}/{name}")
+
+    def test_a_share_is_the_same_share_however_its_variable_is_written(self):
+        stack = compiled(HEAD + "#a = (@move)\n$in > #a > $out\n").stack
+        for written in ("${X}", "$X", "${X:?}", "${NOT_SET:-${X}}", "${NOT_SET:-/volume2/x}"):
+            with self.subTest(written):
+                stack.hopper("a").input = written + "/_in"
+                self.assertEqual(resolved_copy(stack, {"X": "/volume2/x"}).hopper("a").input, "/volume2/x/_in")
+        # one with no value stays, and the others beside it are filled in all the same
+        stack.hopper("a").input = "${BASE:-/volume2}/${NOT_SET:?}/_in"
+        self.assertEqual(resolved_copy(stack, {}).hopper("a").input, "/volume2/${NOT_SET:?}/_in")
 
     def test_overlapping_globs_are_a_warning(self):
         text = HEAD + "$a = $out(a)\n$b = $out(b)\n#s = (@move)\n$in > #s > $out\n" \

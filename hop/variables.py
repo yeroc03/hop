@@ -6,10 +6,12 @@
     ${NAME:+other}           this instead, when it has one
     $$                       a dollar sign
 
-A default can hold variables of its own. ``fill`` gives the text compose would use.
+A default can hold variables of its own. ``fill`` gives the text compose would use, and
+``fill_known`` as much of it as the values say.
 ``refer`` is for a text that will be passed around: a variable that has a value keeps its
 name there, since nobody can tell from outside which ones are secrets. ``read_env`` reads
-an env file, where they come from.
+an env file, where they come from. ``for_compose`` is for a text of our own that compose has
+to pass on as it is, and ``as_typed`` takes it back.
 """
 from __future__ import annotations
 
@@ -82,6 +84,14 @@ def fill(text: str, values: Mapping[str, str]) -> str:
     return _text(text, values, lambda variable: values[variable.name], missing)
 
 
+def fill_known(text: str, values: Mapping[str, str]) -> str:
+    """The text as compose would have it, but for a variable with neither a value nor a default,
+    which stays."""
+    def as_written(variable: Variable) -> str:
+        return f"${{{variable.name}{variable.how}{variable.other}}}"
+    return _text(text, values, lambda variable: values[variable.name], as_written)
+
+
 def refer(text: str, values: Mapping[str, str]) -> str:
     """The text with each variable by its name, ${NAME}, whatever its value. Only a default that
     would be used is written out: it's in the file for all to see."""
@@ -108,6 +118,17 @@ def _text(text: str, values: Mapping[str, str], known: Callable[[Variable], str]
         else:
             found.append(missing(part))
     return "".join(found)
+
+
+def for_compose(text: str) -> str:
+    """A value with every $ doubled, so compose passes it on as written: the
+    last thing done to an argument, after it's quoted for hopper."""
+    return text.replace("$", "$$")
+
+
+def as_typed(text: str) -> str:
+    """for_compose, undone: a value from a compose file as the .hop has it."""
+    return text.replace("$$", "$")
 
 
 # -- env files ---------------------------------------------------------------------------------

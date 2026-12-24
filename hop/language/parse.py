@@ -31,8 +31,12 @@ from .tokens import NAMED, SIGILS, Token
 KEYWORDS = {"stack": "stack", "name": "stack", "env": "env", "environment": "env", "default": "default"}
 SETTING = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
 FILE_NAME = re.compile(r"[\w./][\w ./+@-]*")         # an env file's, which means nothing else in YAML
+REDIRECTIONS = ("fill", "aside")            # > and 2>, to a folder
+PIPES = ("pipe", "aside_pipe")              # | and 2|, to a hopper
 WHAT = {"hopper": "a hopper", "folder": "a folder", "processor": "a processor", "step": "a step",
         "preprocessor": "a preprocessor", "variable": "a stack variable"}
+NO_STACK = "a .hop file starts with its stack's name: stack NAME"
+LEFT_OUT = "⋯ marks what a reading of a stack left out: the compiler can't build it"
 
 
 @dataclass
@@ -69,7 +73,6 @@ class Declaration:
     (<NAME> alone: a required variable)."""
     name: Token
     value: Call | Assembly | Token | None
-    inline: bool = False        # a hopper defined where it's first used
 
     @property
     def kind(self) -> str:
@@ -106,7 +109,7 @@ def parse(found: list[Token]) -> Program:
         except HopError as error:
             errors += error.errors
     if not errors and program.stack is None:        # an empty file, or only comments
-        raise error_at("a .hop file starts with its stack's name: stack NAME", Token("end", "", 1, 1))
+        raise error_at(NO_STACK, Token("end", "", 1, 1))
     if errors:
         raise HopError(errors)
     return program
@@ -166,7 +169,7 @@ class Statement:
         token = self.peek()
         if token is not None:
             if token.kind == "more":
-                raise error_at("⋯ marks what a reading of a stack left out: the compiler can't build it", token)
+                raise error_at(LEFT_OUT, token)
             check_comment_space(token)
             raise error_at(f"nothing goes after {after}, not {token.raw}", token)
 
@@ -177,10 +180,10 @@ class Statement:
         if first.kind == "word" and not first.quoted and first.text in KEYWORDS:
             keyword = KEYWORDS[first.text]
             if keyword != "stack" and self.program.stack is None:
-                raise error_at("a .hop file starts with its stack's name: stack NAME", first)
+                raise error_at(NO_STACK, first)
             getattr(self, keyword)()
         elif self.program.stack is None:
-            raise error_at("a .hop file starts with its stack's name: stack NAME", first)
+            raise error_at(NO_STACK, first)
         elif len(self.tokens) > 1 and self.tokens[1].kind == "equals":
             self.declaration()
         elif first.kind == "variable" and len(self.tokens) == 1:
@@ -331,72 +334,81 @@ class Statement:
     # -- graph lines ----------------------------------------------------------------------------
 
     def graph_line(self) -> None:
-        first = self.peek()
-        links: list[Link] = []
-        source = None
-        if first.kind == "folder":
-            source = self.take()
-            self.expect(("fill",), f"a line starting with a folder feeds a hopper: {source.raw} > #hopper")
-        elif first.kind != "hopper":
-            raise error_at(f"a line is a keyword (stack, env, default), a declaration (X = ...), or "
-                           f"a graph line starting with a $folder or #hopper: not {first.raw}", first)
-        current = self.hoppers()
-        if source is not None:
-            if len(current) > 1:
-                raise error_at("a folder feeds one hopper", source)
-            links.append(Link("watch", current[0], folder=source))
-        elif self.done():
-            raise error_at(f"{first.raw} alone says nothing: give it a > $folder, 2> $folder or | #hopper",
-                           first)
-
+        hoppers = self.line_start()
         while not self.done():
-            globs = []
-            while self.peek() is not None and self.peek().kind == "word":
-                check_comment_space(self.peek())
-                globs.append(self.take())
+            globs = self.globs()
             operator = self.peek()
             if operator is None:
                 raise error_at("globs go somewhere: > $folder or | #hopper after them", globs[-1])
-            if globs and len(current) > 1:
+            if globs and len(hoppers) > 1:
                 raise error_at("globs are one hopper's rules: give each its own line", globs[0])
-            if operator.kind in ("fill", "aside"):
-                self.take()
-                if operator.kind == "aside" and globs:
-                    raise error_at("no globs before 2>: move's rules choose what's placed, "
-                                   "not what's set aside", globs[0])
-                target = self.peek()
-                if target is not None and target.kind == "hopper":
-                    raise error_at(f"{operator.raw} puts files in a $folder: a hopper is fed with |", target)
-                folder = self.expect(("folder",), f"{operator.raw} is followed by a $folder")
-                for hopper in current:
-                    links.append(Link(operator.kind, hopper, folder=folder, globs=globs))
-                after = self.peek()
-                if after is not None and after.kind not in ("fill", "aside", "pipe", "aside_pipe", "word"):
-                    if after.kind == "hopper":
-                        raise error_at(f"a folder after {operator.raw} ends there: feed {after.raw} "
-                                       f"from it on a line of its own ({folder.raw} > {after.raw})", after)
-                    raise error_at(f"{after.raw} can't follow {folder.raw} here", after)
-            elif operator.kind in ("pipe", "aside_pipe"):
-                self.take()
-                if len(current) > 1:
-                    raise error_at(f"{operator.raw} joins one hopper to the next", operator)
-                if operator.kind == "aside_pipe" and globs:
-                    raise error_at("no globs before 2|: move's rules choose what's placed, "
-                                   "not what's set aside", globs[0])
-                takers = self.hoppers()
-                if len(takers) > 1:
-                    raise error_at(f"{operator.raw} leads to one hopper", takers[1])
-                links.append(Link(operator.kind, current[0], taker=takers[0], globs=globs))
-                current = takers
+            if globs and operator.kind in ("aside", "aside_pipe"):
+                raise error_at(f"no globs before {operator.raw}: move's rules choose what's placed, "
+                               "not what's set aside", globs[0])
+            if operator.kind in REDIRECTIONS:
+                self.redirection(hoppers, globs)
+            elif operator.kind in PIPES:
+                hoppers = [self.pipe(hoppers, globs)]
             elif operator.kind == "more":
-                raise error_at("⋯ marks what a reading of a stack left out: the compiler can't build it",
-                               operator)
+                raise error_at(LEFT_OUT, operator)
             else:
                 raise error_at(f"expected >, 2>, | or 2| here, not {operator.raw}", operator)
 
-        for link in links:
-            link.line = self.tokens[0].line
-            self.program.links.append(link)
+    def line_start(self) -> list[Token]:
+        """The hoppers a line starts with, and the folder that feeds them, if it starts with one."""
+        first = self.peek()
+        if first.kind == "folder":
+            self.take()
+            self.expect(("fill",), f"a line starting with a folder feeds a hopper: {first.raw} > #hopper")
+            hoppers = self.hoppers()
+            if len(hoppers) > 1:
+                raise error_at("a folder feeds one hopper", first)
+            self.link("watch", hoppers[0], folder=first)
+            return hoppers
+        if first.kind != "hopper":
+            raise error_at(f"a line is a keyword (stack, env, default), a declaration (X = ...), or "
+                           f"a graph line starting with a $folder or #hopper: not {first.raw}", first)
+        hoppers = self.hoppers()
+        if self.done():
+            raise error_at(f"{first.raw} alone says nothing: give it a > $folder, 2> $folder or | #hopper", first)
+        return hoppers
+
+    def globs(self) -> list[Token]:
+        found = []
+        while self.peek() is not None and self.peek().kind == "word":
+            check_comment_space(self.peek())
+            found.append(self.take())
+        return found
+
+    def redirection(self, hoppers: list[Token], globs: list[Token]) -> None:
+        """> $folder or 2> $folder, for the hoppers just before it."""
+        operator = self.take()
+        target = self.peek()
+        if target is not None and target.kind == "hopper":
+            raise error_at(f"{operator.raw} puts files in a $folder: a hopper is fed with |", target)
+        folder = self.expect(("folder",), f"{operator.raw} is followed by a $folder")
+        for hopper in hoppers:
+            self.link(operator.kind, hopper, folder=folder, globs=globs)
+        after = self.peek()
+        if after is not None and after.kind == "hopper":
+            raise error_at(f"a folder after {operator.raw} ends there: feed {after.raw} "
+                           f"from it on a line of its own ({folder.raw} > {after.raw})", after)
+        if after is not None and after.kind not in (*REDIRECTIONS, *PIPES, "word"):
+            raise error_at(f"{after.raw} can't follow {folder.raw} here", after)
+
+    def pipe(self, hoppers: list[Token], globs: list[Token]) -> Token:
+        """| #taker or 2| #taker, from the hopper just before it. The line goes on from the taker."""
+        operator = self.take()
+        if len(hoppers) > 1:
+            raise error_at(f"{operator.raw} joins one hopper to the next", operator)
+        takers = self.hoppers()
+        if len(takers) > 1:
+            raise error_at(f"{operator.raw} leads to one hopper", takers[1])
+        self.link(operator.kind, hoppers[0], taker=takers[0], globs=globs)
+        return takers[0]
+
+    def link(self, kind: str, hopper: Token, **more) -> None:
+        self.program.links.append(Link(kind, hopper, line=self.tokens[0].line, **more))
 
     def hoppers(self) -> list[Token]:
         """One hopper, or several with commas (#take, #encode 2> $unsorted); a
@@ -410,7 +422,7 @@ class Statement:
                     raise error_at(f"no space between a hopper and its parts: {hopper.raw}(@processor ...)",
                                    following)
                 self.take()
-                self.program.declarations.append(Declaration(hopper, self.assembly(following), inline=True))
+                self.program.declarations.append(Declaration(hopper, self.assembly(following)))
             found.append(hopper)
             if self.peek() is None or self.peek().kind != "comma":
                 return found

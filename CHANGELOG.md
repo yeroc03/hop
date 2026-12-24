@@ -24,6 +24,10 @@
   named in a comment.
 - A processor's folder with a space in its path is one word to hopper.
 - A pipe that can't be made is cited at its own line, when the hopper has a `2|` too.
+- `$NAME`, and a default inside a default, are filled in when a compose file's shares are checked. A folder written
+  with one was said to be in no share.
+- The compiler is easier to read, and otherwise does the same: writing the file is a stage with a file of its own,
+  and the longest functions are several short ones.
 
 ## 0.3.0
 

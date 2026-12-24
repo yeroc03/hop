@@ -38,8 +38,8 @@ from hopper.spec.graph import UNPROCESSED, Edge, Graph
 from .. import blueprint, variables
 from ..compose import ComposeFile
 from ..model import Hopper, Stack
+from ..variables import as_typed
 from . import preprocessor
-from .build import as_typed
 from .mistakes import HopError
 from .parse import SETTING
 from .tokens import tokens
@@ -47,6 +47,7 @@ from .tokens import tokens
 VARIABLE = re.compile(r"^\$\{(?P<name>[A-Za-z_][A-Za-z0-9_]*)(?:(?P<how>:-|:\?)(?P<default>[^}]*))?\}")
 SPECIAL = re.compile(r"""[\s()>|,;"'#]""")
 FOLLOWS = "{parent}/{name}"                 # move's destination for a folder with no template
+OWN = (contract.MOVE, *contract.WHOLE)      # hopper's own processors, whose names are taken
 
 
 def print_hop(stack: Stack, file: str | None = None, compose: ComposeFile | None = None,
@@ -114,6 +115,14 @@ def slug(text: str) -> str:
     return re.sub(r"_+", "_", re.sub(r"[^a-z0-9]+", "_", text.lower())).strip("_") or "x"
 
 
+def free_name(name: str, taken: set[str]) -> str:
+    """The name, or name_2, name_3 ... when it's taken."""
+    found, n = name, 2
+    while found in taken:
+        found, n = f"{name}_{n}", n + 1
+    return found
+
+
 @dataclass
 class Root:
     path: str                    # as written: ${MOVIES:-/volume2/movies}, or /volume2/movies
@@ -126,7 +135,7 @@ class Printer:
     stack: Stack
     compose: ComposeFile | None = None
     roots: list[Root] = field(default_factory=list)
-    folders: dict[str, str] = field(default_factory=dict)            # path -> $name
+    named: dict[str, str] = field(default_factory=dict)              # a folder's path -> $name
     declared_folders: list[tuple[str, str]] = field(default_factory=list)   # ($name, value)
     taken: set[str] = field(default_factory=set)
     processors: dict[str, str] = field(default_factory=dict)         # source -> @name
@@ -190,31 +199,30 @@ class Printer:
         return root
 
     def unique(self, name: str) -> str:
-        found, n = name, 2
-        while found in self.taken:
-            found, n = f"{name}_{n}", n + 1
+        """A folder's name, taken from now on."""
+        found = free_name(name, self.taken)
         self.taken.add(found)
         return found
 
     def folder(self, path: str, template: str | None = None) -> str | None:
         """A named folder's $name, declared the first time (None: not in any share)."""
         key = path + ("/" + template if template else "")
-        if key in self.folders:
-            return self.folders[key]
+        if key in self.named:
+            return self.named[key]
         root = self.root_of(path)
         if root is None:
             return None
         rest = path[len(root.path):].strip("/")
         inside = "/".join(part for part in (rest, template) if part)
         if not inside:
-            self.folders[key] = f"${root.name}"
-            return self.folders[key]
+            self.named[key] = f"${root.name}"
+            return self.named[key]
         plain = [part for part in rest.split("/") if part] if rest else []
         plain += [part for part in re.sub(r"\{[^}]*\}", "", template or "").split("/") if part]
         name = self.unique(slug("_".join([root.name, *plain])))
         self.declared_folders.append((name, f"${root.name}({quote(inside)})"))
-        self.folders[key] = f"${name}"
-        return self.folders[key]
+        self.named[key] = f"${name}"
+        return self.named[key]
 
     # -- a hopper's parentheses -----------------------------------------------------------------
 
@@ -244,13 +252,13 @@ class Printer:
         if command.source.kind == contract.STANDARD:
             if command.written in contract.WHOLE:
                 return f"@{command.written}"
-            rules = self.move_rules(hopper) or []
+            rules = self.move_rules(hopper)
             if rules and rules[-1].destination is None:     # globs placed as they arrived
                 return self.call("@move", rules[-1].globs)
             return "@move"
         source = str(command.source)
         if source not in self.processors:
-            self.processors[source] = self.unique_declared(slug(command.name), self.processors)
+            self.processors[source] = free_name(slug(command.name), {*self.processors.values(), *OWN})
         return self.call(f"@{self.processors[source]}", arguments)
 
     def arguments(self, hopper: Hopper, setting: str, command: contract.Command) -> list[str]:
@@ -260,12 +268,6 @@ class Printer:
             if variables.names(word):
                 self.unsaid.append(f"{hopper.name}'s {setting} names a compose variable: {word}")
         return [as_typed(word) for word in command.arguments]
-
-    def unique_declared(self, name: str, declared: dict[str, str]) -> str:
-        found, n = name, 2
-        while found in declared.values() or found in (contract.MOVE, *contract.WHOLE):
-            found, n = f"{name}_{n}", n + 1
-        return found
 
     def read_steps(self, hopper: Hopper) -> tuple[contract.Command, ...]:
         try:
@@ -280,7 +282,7 @@ class Printer:
             return self.call(f"+{step.name}", arguments)
         source = str(step.source)
         if source not in self.steps:
-            self.steps[source] = self.unique_declared(slug(step.name), self.steps)
+            self.steps[source] = free_name(slug(step.name), {*self.steps.values(), *OWN})
         return self.call(f"+{self.steps[source]}", arguments)
 
     @staticmethod
@@ -312,102 +314,119 @@ class Printer:
         return bool(lines and lines[0].within and self.branch_globs(lines[0].feeder, hopper.name) is not None)
 
     def lines(self, hopper: Hopper) -> list[str]:
+        """A hopper's lines in the graph: its own, then one for each of its rules. The rules are read
+        before its output, though they're printed after it: a folder is declared, and gets its name,
+        the first time it's met."""
+        line = self.fed(hopper)
+        template = self.output_template(hopper)
+        rules = [] if template else self.rule_lines(hopper)
+        output, aside = hopper.output_folder, hopper.unprocessed_folder
+        if output is not None and not self.is_chain(output) and (hopper.output or template):
+            line += self.redirection(">", output, f"{hopper.name}'s output", template)
+        if hopper.unprocessed and aside is not None and not self.is_chain(aside):
+            line += self.redirection("2>", aside, f"{hopper.name}'s unprocessed folder")
+        return [line, *rules]
+
+    def fed(self, hopper: Hopper) -> str:
+        """How a hopper's line starts: the folder it watches, or the hopper that feeds it."""
         name = f"#{hopper.name}"
-        fed_by = self.feeding(hopper)
         if hopper.input is None:
-            head = name
-        elif not self.is_chain(hopper.input_folder):
+            return name
+        if not self.is_chain(hopper.input_folder):
             given = self.folder(hopper.input)
-            head = f"{given} > {name}" if given else name
             if given is None:
                 self.unsaid.append(f"{hopper.name}'s input, {hopper.input}, in no share")
-        elif not fed_by:
+                return name
+            return f"{given} > {name}"
+        if not self.feeding(hopper):
             self.unsaid.append(f"{hopper.name}'s input, a chain folder nothing fills")
-            head = name
-        else:
-            edge = fed_by[0]
-            if edge.kind == UNPROCESSED:
-                head = f"#{edge.feeder} 2| {name}"
-            else:
-                globs = (self.branch_globs(edge.feeder, hopper.name) or []) if edge.within else []
-                head = " ".join([f"#{edge.feeder}", *(quote(g) for g in globs), "|", name])
-            for other in fed_by[1:]:
-                self.unsaid.append(f"#{other.feeder} feeds {hopper.name} too: hop names a folder for several "
-                                   "hoppers to fill")
+            return name
+        first, *others = self.feeding(hopper)
+        for other in others:
+            self.unsaid.append(f"#{other.feeder} feeds {hopper.name} too: hop names a folder for several "
+                               "hoppers to fill")
+        if first.kind == UNPROCESSED:
+            return f"#{first.feeder} 2| {name}"
+        globs = (self.branch_globs(first.feeder, hopper.name) or []) if first.within else []
+        return " ".join([f"#{first.feeder}", *(quote(g) for g in globs), "|", name])
 
-        line, rules = head, self.rules(hopper)
-        output = hopper.output_folder
-        template = rules.pop("output template", None)
-        if output is not None and not self.is_chain(output) and (hopper.output or template):
-            given = self.folder(str(output), template)
-            if given:
-                line += f" > {given}"
-            else:
-                self.unsaid.append(f"{hopper.name}'s output, {output}, in no share")
-        aside = hopper.unprocessed_folder
-        if hopper.unprocessed and aside is not None and not self.is_chain(aside):
-            given = self.folder(str(aside))
-            if given:
-                line += f" 2> {given}"
-            else:
-                self.unsaid.append(f"{hopper.name}'s unprocessed folder, {aside}, in no share")
-        return [line, *rules.get("lines", [])]
+    def redirection(self, sign: str, folder: PurePosixPath, what: str, template: str | None = None) -> str:
+        """The sign and the $folder after it; nothing, and a note, for a folder in no share."""
+        given = self.folder(str(folder), template)
+        if given is None:
+            self.unsaid.append(f"{what}, {folder}, in no share")
+            return ""
+        return f" {sign} {given}"
 
-    def move_rules(self, hopper: Hopper) -> list[blueprint.Rule] | None:
+    # -- move's rules, as graph lines --------------------------------------------------------------
+
+    def move_rules(self, hopper: Hopper) -> list[blueprint.Rule]:
+        """The rules of a hopper that runs move; none for any other."""
         command = hopper.command
         if command is None or command.source.kind != contract.STANDARD or command.written in contract.WHOLE:
-            return None
+            return []
         return blueprint.move_rules([as_typed(word) for word in command.arguments])
 
+    def placing_rules(self, hopper: Hopper) -> list[blueprint.Rule]:
+        """The rules that say where files go. A last one that doesn't is printed as move's own
+        argument, @move(GLOBS) (processor)."""
+        rules = self.move_rules(hopper)
+        return rules[:-1] if rules and rules[-1].destination is None else rules
+
+    def output_template(self, hopper: Hopper) -> str | None:
+        """The fields every file is placed by, when one rule without globs says it for all of them:
+        they're printed as the output's own."""
+        rules = self.placing_rules(hopper)
+        if len(rules) == 1 and not rules[0].globs:
+            return rules[0].destination
+        return None
+
+    def rule_lines(self, hopper: Hopper) -> list[str]:
+        """A line for each rule, in their order. One into a branch is its taker's own line; any more
+        into the same branch are `#h GLOBS | #taker`."""
+        takers = {h.name: h for h in self.stack.hoppers
+                  if any(edge.feeder == hopper.label and edge.within for edge in self.feeding(h))}
+        found = []
+        printed = set()                     # the takers whose own line is there
+        for rule in self.placing_rules(hopper):
+            destination = rule.destination or FOLLOWS
+            globs = " ".join(quote(g) for g in rule.globs) or "*"
+            branch = destination.split("/", 1)[0]
+            if branch not in takers or destination != f"{branch}/{FOLLOWS}":
+                found += self.folder_line(hopper, globs, destination)
+            elif branch in printed:
+                found.append(f"#{hopper.name} {globs} | #{branch}")
+            elif self.feeding(takers[branch])[0].feeder == hopper.label:
+                found += self.lines(takers[branch])
+                printed.add(branch)
+        return found
+
+    def folder_line(self, hopper: Hopper, globs: str, destination: str) -> list[str]:
+        """`#h GLOBS > $folder`, for a rule into a folder in the output; none, and a note, when hop
+        can't say it."""
+        output = hopper.output_folder
+        rule = f"{hopper.name}'s rule {globs} -> {destination}"
+        if output is None:
+            self.unsaid.append(f"{rule}, without an input to go from")
+            return []
+        if self.is_chain(output):
+            self.unsaid.append(f"{rule}, into a chain folder: hop says that only for a branch")
+            return []
+        if destination == FOLLOWS:
+            given = self.folder(str(output))
+        elif destination.endswith(f"/{FOLLOWS}"):
+            given = self.folder(f"{output}/{destination.removesuffix(f'/{FOLLOWS}')}")
+        else:
+            given = self.folder(str(output), destination)
+        if given is None:
+            self.unsaid.append(f"{rule}, in no share")
+            return []
+        return [f"#{hopper.name} {globs} > {given}"]
+
     def branch_globs(self, feeder_name: str, branch: str) -> list[str] | None:
+        """The globs of the first rule into a branch (None: there's no rule into it)."""
         feeder = self.stack.hopper(feeder_name)
-        for rule in (self.move_rules(feeder) or []) if feeder else []:
+        for rule in self.move_rules(feeder) if feeder else []:
             if rule.destination == f"{branch}/{FOLLOWS}":
                 return rule.globs
         return None
-
-    def rules(self, hopper: Hopper) -> dict:
-        """move's rules as graph lines: a rule into a branch is its taker's line; a rule
-        into a folder in the output, `#h GLOBS > $folder`; one rule with no globs, the
-        output's template. A last rule with no destination stays move's own argument,
-        @move(GLOBS) (processor)."""
-        rules = self.move_rules(hopper)
-        if rules and rules[-1].destination is None:
-            rules = rules[:-1]
-        if not rules:
-            return {}
-        takers = {h.name: h for h in self.stack.hoppers
-                  if any(edge.feeder == hopper.label and edge.within for edge in self.feeding(h))}
-        if len(rules) == 1 and not rules[0].globs and rules[0].destination:
-            return {"output template": rules[0].destination}
-        found = []
-        printed = set()                     # the takers whose own line, with their first globs, is there
-        output = hopper.output_folder
-        for rule in rules:
-            destination = rule.destination or FOLLOWS
-            branch = destination.split("/", 1)[0]
-            globs = " ".join(quote(g) for g in rule.globs) or "*"
-            if branch in takers and destination == f"{branch}/{FOLLOWS}":
-                if branch in printed:
-                    found.append(f"#{hopper.name} {globs} | #{branch}")
-                elif self.feeding(takers[branch])[0].feeder == hopper.label:
-                    found += self.lines(takers[branch])     # its taker's line, in the rules' order
-                    printed.add(branch)
-                continue
-            if self.is_chain(output):
-                self.unsaid.append(f"{hopper.name}'s rule {' '.join(rule.globs) or '*'} -> {destination}, "
-                                   "into a chain folder: hop says that only for a branch")
-                continue
-            if destination == FOLLOWS:
-                folder, template = str(output), None
-            elif destination.endswith("/" + FOLLOWS):
-                folder, template = f"{output}/{destination[:-len(FOLLOWS) - 1]}", None
-            else:
-                folder, template = str(output), destination
-            given = self.folder(folder, template) if output is not None else None
-            if given is None:
-                why = "in no share" if output is not None else "without an input to go from"
-                self.unsaid.append(f"{hopper.name}'s rule {globs} -> {destination}, {why}")
-                continue
-            found.append(f"#{hopper.name} {globs} > {given}")
-        return {"lines": found}
