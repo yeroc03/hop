@@ -572,6 +572,12 @@ class PrintingTests(unittest.TestCase):
                 self.assertEqual(again.text.splitlines()[1:], first.text.splitlines()[1:], printed)
                 self.assertNotIn("not said in hop", printed)
 
+    def edited(self, text: str, was: str = "", now: str = ""):
+        """A compose file printed as hop, a piece of that changed, and applied to the file."""
+        printed = print_hop(read_stack(text), compose=ComposeFile(text))
+        self.assertIn(was, printed)
+        return compile_hop(printed.replace(was, now) if was else printed, onto=text)
+
     def round_trip(self, text: str) -> tuple[str, str]:
         """A compose file printed as hop, and that compiled back onto it: (the hop, the file)."""
         printed = print_hop(read_stack(text), compose=ComposeFile(text))
@@ -597,6 +603,79 @@ class PrintingTests(unittest.TestCase):
         for setting in ("HOPPER_PROCESS", "HOPPER_POSTPROCESS"):
             self.assertIn(f"//   a's {setting} names a compose variable: ${{KEY}}", printed)
 
+    ONE = ("services:\n  a:\n    environment:\n      HOPPER_NAME: a\n      HOPPER_INPUT: /volume2/x/in\n"
+           "      HOPPER_PROCESS: move\n    volumes:\n      - /volume2/x:/volume2/x\n")
+    PIPED = HEAD + "#a = (@move)\n#b = (@move +notify)\n$in > #a | #b > $out\n"
+
+    def one(self, more: str) -> str:
+        """ONE, with more in its environment."""
+        return self.ONE.replace("      HOPPER_PROCESS: move\n", f"      HOPPER_PROCESS: move\n      {more}\n")
+
+    def test_applied_with_nothing_edited_no_file_changes(self):
+        """What hop has no words for stays too: the .hop says what it said before."""
+        for title, text in {
+                "delete taken off by hand": compiled(self.PIPED).text.replace("notify; delete", "notify"),
+                "a fan-in": stack_text("made/fanin.yaml"),
+                "no Docker socket": self.ONE,
+                "a service with another name": self.ONE.replace("  a:\n", "  movies:\n"),
+                "an output in no share": self.one("HOPPER_OUTPUT: /mnt/out"),
+                "a rule under it": self.one("HOPPER_OUTPUT: /mnt/out").replace(
+                    "PROCESS: move", "PROCESS: move *.pdf a/{parent}/{name}"),
+                "a processor hopper can't read": self.ONE.replace("PROCESS: move", "PROCESS: filebot x"),
+                "a $ in a folder": self.ONE.replace("x/in", "x/a$$b"),
+                "a $ before a variable": self.one('PRICE: "a$$${KEY}"'),
+                "a setting with a dot": self.one("foo.bar: 1"),
+                "a relative output": self.one("HOPPER_OUTPUT: sorted")}.items():
+            with self.subTest(title):
+                self.assertEqual(self.edited(text).text, text)
+
+    def test_an_edit_beside_a_compose_variable_leaves_it(self):
+        file = compiled(HEAD + "@f = filebot:v1\n+p = print:v1\n#a = (@f(--key KEY --lang en) +p(KEY))\n"
+                               "$in > #a\n").text.replace("KEY", "${KEY}")
+        for was, now, there, gone in (
+                ("--lang en", "--lang de", "--key ${KEY} --lang de", "$$"),
+                ("filebot:v1", "filebot:v2", "filebot.git@v2 --key ${KEY} --lang en", "$$"),
+                ("+print(", "+notify +print(", "print.git@v1 ${KEY}", "$$"),
+                ('--key "${KEY}" ', "", "filebot.git@v1 --lang en", "--key")):
+            with self.subTest(now):
+                text = self.edited(file, was, now).text
+                self.assertIn(there, text)
+                self.assertNotIn(gone, text)
+
+    def test_only_a_whole_word_gets_its_variable_back(self):
+        file = compiled(HEAD + "@f = filebot:v1\n#a = (@f(KEY one))\n$in > #a\n").text.replace("KEY", "$KEY")
+        self.assertIn("filebot.git@v1 $KEY $$KEYS", self.edited(file, "one", '"$KEYS"').text)
+
+    def test_an_edit_that_replaces_what_hop_cant_say_is_a_warning(self):
+        kept = compiled(self.PIPED).text.replace("notify; delete", "notify")
+        self.assertIn("      HOPPER_POSTPROCESS: notify\n",             # another setting's edit leaves it
+                      self.edited(kept, "+notify", "+notify A=1").text)
+        done = self.edited(kept, "+notify", "+notify +cleanup")
+        self.assertEqual(read_stack(done.text).hopper("b").steps, [["notify"], ["cleanup"], ["delete"]])
+        self.assertEqual([m.message for m in done.mistakes if m.level == "warning"],
+                         ["#b's HOPPER_POSTPROCESS in the file, `notify`, said something hop can't: "
+                          "this edit replaces all of it"])
+
+    def test_a_workspace_set_by_hand_goes_with_its_share(self):
+        """A share's name corrected: files move by rename, so a workspace left in the old one wouldn't work."""
+        file = self.one("HOPPER_WORKSPACE: /volume2/moovies/.work").replace("volume2/x", "volume2/moovies")
+        done = self.edited(file, "/volume2/moovies", "/volume2/movies")
+        self.assertNotIn("moovies", done.text)
+        self.assertIn("#a's HOPPER_WORKSPACE, /volume2/moovies/.work, was in the share it left: "
+                      "it has hopper's own again", [m.message for m in done.mistakes])
+        beside = file.replace("/volume2/moovies/.work", ".work")            # beside the input, wherever that is
+        self.assertIn("WORKSPACE: .work", self.edited(beside, "/volume2/moovies", "/volume2/movies").text)
+
+    def test_a_relative_output_is_written_out_when_the_input_moves(self):
+        text = self.edited(self.one("HOPPER_OUTPUT: sorted"), "$x(in)", "$x(new/in)").text
+        self.assertIn("HOPPER_INPUT: /volume2/x/new/in\n", text)
+        self.assertIn("HOPPER_OUTPUT: /volume2/x/sorted\n", text)
+
+    def test_the_env_file_s_name_is_quoted_when_it_has_to_be(self):
+        printed = print_hop(read_stack(self.ONE), compose=ComposeFile(self.ONE), env="my stack.env")
+        self.assertIn('\nenv   "my stack.env"\n', printed)
+        self.assertEqual(compile_hop(printed, onto=self.ONE).text, self.ONE)
+
     def test_every_rule_into_one_hopper_is_printed(self):
         file = compiled(HEAD + "#a = (@move)\n#b = (@move)\n#c = (@move)\n$in > #a\n#a *.pdf | #b > $out\n"
                                "#a *.jpg | #c > $out\n#a *.txt | #b\n").text
@@ -618,7 +697,8 @@ class PrintingTests(unittest.TestCase):
     def test_folders_in_no_share_are_said(self):
         file = compiled(HEAD + "#a = (@move)\n$in > #a > $out 2> $root\n#a *.pdf > $out\n").text \
             .replace("OUTPUT: /volume2/x/out", "OUTPUT: /mnt/out").replace("UNPROCESSED: /volume2/x", "UNPROCESSED: /mnt/un")
-        printed, _ = self.round_trip(file)
+        printed, back = self.round_trip(file)
+        self.assertEqual(back, file)
         self.assertNotIn("None", printed)
         for said in ("a's output, /mnt/out, in no share", "a's unprocessed folder, /mnt/un, in no share"):
             self.assertIn(f"//   {said}", printed)

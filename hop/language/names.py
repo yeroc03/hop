@@ -126,10 +126,10 @@ class Names:
     notes: list[Mistake] = field(default_factory=list)
 
 
-def no_dollar(path: str, token: Token) -> None:
-    """A folder's path goes into the compose file as it is, and may hold a stack variable there."""
-    if "$" in path:
-        raise error_at(f"compose would read a variable at the $ in {path}: give the folder another name", token)
+def no_dollar(text: str, token: Token) -> None:
+    """A folder's path, and a <NAME>'s default, go into the compose file as they are."""
+    if "$" in text.replace("$$", ""):
+        raise error_at(f"compose would read a variable at the $ in {text}: write $$ for a dollar sign", token)
 
 
 def resolve(program: Program, find_processor: Callable[[str], str | None] | None = None) -> Names:

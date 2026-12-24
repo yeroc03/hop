@@ -35,16 +35,16 @@ from pathlib import PurePosixPath
 from hopper.spec import contract, folders
 from hopper.spec.graph import UNPROCESSED, Edge, Graph
 
-from .. import blueprint
+from .. import blueprint, variables
 from ..compose import ComposeFile
 from ..model import Hopper, Stack
 from . import preprocessor
 from .build import as_typed
 from .mistakes import HopError
+from .parse import SETTING
 from .tokens import tokens
 
 VARIABLE = re.compile(r"^\$\{(?P<name>[A-Za-z_][A-Za-z0-9_]*)(?:(?P<how>:-|:\?)(?P<default>[^}]*))?\}")
-NAMES_ONE = re.compile(r"(?<!\$)\$(?!\$)")    # a compose variable somewhere: a $ by itself, not $$
 SPECIAL = re.compile(r"""[\s()>|,;"'#]""")
 FOLLOWS = "{parent}/{name}"                 # move's destination for a folder with no template
 
@@ -88,14 +88,14 @@ def source_as_hop(source: str, variable: str) -> str:
 def own_settings(environment: dict[str, str | None]) -> tuple[dict[str, str], list[str]]:
     """A hopper's own settings as hop says them (NAME=value in its parentheses):
     its environment but for hopper's settings and what the stack's env file
-    gives every container, $$ read back as $. Those naming a compose variable, or
-    of several lines, hop can't say; their names come second."""
+    gives every container, $$ read back as $. Those naming a compose variable, of
+    several lines, or with a name hop doesn't take (foo.bar) it can't say; their names come second."""
     known = set(blueprint.SETTINGS) | {name for name, *_ in blueprint.CONTAINER_VARIABLES}
     said, unsaid = {}, []
     for name, value in environment.items():
         if name in known or value is None:
             continue
-        if NAMES_ONE.search(value) or "\n" in value:
+        if variables.names(value) or "\n" in value or not SETTING.fullmatch(f"{name}="):
             unsaid.append(name)
         else:
             said[name] = as_typed(value)
@@ -139,11 +139,11 @@ class Printer:
         out = [f"// {self.stack.name or 'stack'}, as hop" + (f": printed from {file}" if file else "")]
         out.append(f"stack {self.stack.name or UNNAMED}")
         if env:
-            out.append(f"env   {env}")
-        variables = [root for root in self.roots if root.variable]
-        if variables:
+            out.append(f"env   {quote(env)}")
+        given = [root for root in self.roots if root.variable]
+        if given:
             out.append("")
-            for root in variables:
+            for root in given:
                 match = VARIABLE.match(root.path)
                 default = match["default"] if match["how"] == ":-" else None
                 out.append(f"<{root.variable}>" + (f" = {quote(default)}" if default else ""))
@@ -257,7 +257,7 @@ class Printer:
         """A command's arguments as the .hop has them. One naming a compose variable is printed as
         its text, which isn't what it means: hop can't say that."""
         for word in command.arguments:
-            if NAMES_ONE.search(word):
+            if variables.names(word):
                 self.unsaid.append(f"{hopper.name}'s {setting} names a compose variable: {word}")
         return [as_typed(word) for word in command.arguments]
 
@@ -291,7 +291,7 @@ class Printer:
         if self.compose is None or not hopper.service:
             return {}
         said, unsaid = own_settings(self.compose.environment(hopper.service))
-        self.unsaid += [f"{hopper.name}'s {name}, which names a compose variable or has several lines"
+        self.unsaid += [f"{hopper.name}'s {name}, which hop can't write"
                         for name in unsaid]
         return said
 
