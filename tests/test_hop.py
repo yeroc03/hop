@@ -350,6 +350,15 @@ class ErrorTests(unittest.TestCase):
         self.assertError("stack s\n<NOPE>\n$r = <NOPE>\n$in = $r(in)\n#a = (@move)\n$in > #a\n",
                          "2: <NOPE> is required, and stack.env gives it no value")
 
+    def test_a_dollar_in_a_folder_is_an_error(self):
+        """compose would read a variable there, and the hopper fill another folder."""
+        for text, at in (("$books = /volume2/bo$oks\n", "5:10"), ("$sold = $out(so$ld)\n", "5:14"),
+                         ("<BOOKS> = /volume2/bo$oks\n$books = <BOOKS>\n", "5:11")):
+            with self.subTest(text):
+                self.assertIn(f"{at}: compose would read a variable at the $ in ", errors(HEAD + text + "#a = (@move)\n$in > #a\n")[0])
+        text = HEAD + "$dated = $out({mtime:%Y}/$5/{name})\n#a = (@move)\n$in > #a > $dated\n"
+        self.assertEqual(compiled(text).stack.hopper("a").process, "move\n{mtime:%Y}/$$5/{name}")      # move's, not compose's
+
     def test_an_env_file_s_name_is_a_plain_one(self):
         for name in ("*.env", "{a}.env", '"a #b"', "&a"):       # each means something else in YAML
             with self.subTest(name):

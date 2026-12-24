@@ -6,6 +6,8 @@
   hopper without an input is. hop crashed.
 - `env` takes a plain file's name. A glob crashed hop, and `{a}` or `"a #b"` wrote a compose file that named
   another file.
+- A `$` in a folder's name is an error. compose would read a variable there, so the hopper filled another folder,
+  and nothing said so.
 
 ## 0.3.0
 
