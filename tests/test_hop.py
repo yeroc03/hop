@@ -426,7 +426,6 @@ class PreprocessorTests(unittest.TestCase):
                 ("HOPPER_MAX_FILES", "25", "(^base(--max-files 25) @move)"),
                 ("HOPPER_TEMP_PATTERNS", "*.part *.tmp", '(^base(--temp-patterns "*.part *.tmp") @move)'),
                 ("HOPPER_QUIET_SECONDS", "0600", "(@move HOPPER_QUIET_SECONDS=0600)"),      # 10m would be 600
-                ("HOPPER_QUIET_SECONDS", "soon", "(@move HOPPER_QUIET_SECONDS=soon)"),      # hopper's to refuse
                 ("HOPPER_MAX_ATTEMPTS", "3", "(@move HOPPER_MAX_ATTEMPTS=3)")):             # not the preprocessor's
             with self.subTest(setting=setting, value=value):
                 text = compiled(HEAD + f'#a = (@move {setting}="{value}")\n$in > #a\n').text

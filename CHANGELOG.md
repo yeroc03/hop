@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- **A `.hop` compiles straight to a `.stack`** (hopper 0.16.0's form of a stack as it's designed): `hop movies.hop
+  movies.stack`. Variables stay variables, and it says only what the `.hop` says. It needs no env file. `hop
+  movies.stack movies.json` resolves one with the env file's values. The other forms can't be made of a `.stack` yet
+  ([the forms](docs/formats.md#the-stack-in-the-middle)).
+- `hop FROM TO` is enough: `hop movies.hop movies.yaml`. `-o` still works.
+- `hop.stack.Stack`, for Python: a stack and its env file, with `open`, `only`, `to_stack`, `to_json` and `save`.
+- The order hoppers are declared in never changes the stack. In a chain (`#a | #b | #c`), a hopper could set files
+  aside in another folder than its feeder's, if they were declared in another order than they work in.
+- What hopper would refuse is an error at the hopper's line: a processor called `fil*ebot`, a setting it hasn't got, a
+  number that isn't one, two steps with one name. It was written, and the hopper didn't start.
+- `${NAME}` in an argument is the variable, when the `.hop` declares `<NAME>`. It was text.
+- JSON made of a `.hop` no longer says which image and data folder hop would have written in a compose file: a `.hop`
+  doesn't say them.
+- hopper is taken up at 0.16.0.
 - A hopper that splits files into others (`#split *.pdf | #pdfs`) with nothing feeding it is a problem, as any
   hopper without an input is. hop crashed.
 - `env` takes a plain file's name. A glob crashed hop, and `{a}` or `"a #b"` wrote a compose file that named

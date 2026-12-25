@@ -266,6 +266,9 @@ A variable is for what differs from one place to another:
 Values are in the env file. **A secret is only ever there**: hoppers get everything in it, so a `.hop`
 needn't mention one.
 
+In an argument, a declared name is written as `${MOVIES}`: `@tool(--fonts ${MOVIES}/fonts)`. Any other `$`
+there is text, so a shell command keeps its own.
+
 ## What you never write
 
 hop works these out: the folders between hoppers joined by `|` (`.hopperstack/<stack>/<hopper>` in the

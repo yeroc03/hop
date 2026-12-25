@@ -1,6 +1,6 @@
 """Exchange: a stack as JSON, the form one program hands another (hopper's docs/stack.md).
 
-hopper's spec says what the JSON is and reads and writes it (``hopper.spec.stack``). Here is
+hopper's spec says what the JSON is and reads and writes it (``hopper.spec.resolved``). Here is
 what lies between that and a compose file.
 
 **From compose** (``from_compose``) each hopper is gathered from its service: the env files it
@@ -17,24 +17,21 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass, field, replace
-from pathlib import Path, PurePosixPath
+from dataclasses import replace
+from pathlib import PurePosixPath
 from typing import Mapping
 
 from hopper.spec import contract, folders, settings
-from hopper.spec import stack as spec
+from hopper.spec import resolved as spec
 from hopper.spec.contract import ContractError
 
 from . import blueprint, edits, templates
 from .compose import ComposeError, ComposeFile, image_name, project_name_problem
-from .language.checks import read_values
+from .env import KNOWN, Env, is_a_setting
 from .model import Hopper, Mount, without_trailing_slash
 from .templates import DEFAULT_SETUP, Setup
 from .variables import Unset, fill, for_compose, names, parts, refer
 
-DOT_ENV = ".env"                                    # fills in compose's variables; no container reads it
-PLAIN = ("PUID", "PGID", "TZ")                      # what a hopper reads from its env file, no secret
-KNOWN = tuple(name for name, *_ in blueprint.CONTAINER_VARIABLES if name != "YARD_URL")     # all it reads there
 A_DOLLAR = re.compile(r"\$(?!\{[A-Za-z_][A-Za-z0-9_]*\})")
 A_REFERENCE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
 
@@ -43,41 +40,9 @@ class ExchangeError(Exception):
     """This stack can't be said in the other form. The message says why, and of which hopper."""
 
 
-@dataclass(frozen=True)
-class Env:
-    """What the env files around a compose file say, each by the name the stack has for it."""
-    files: Mapping[str, Mapping[str, str]] = field(default_factory=dict)
-    instead: Mapping[str, str] | None = None        # one file given in place of them all
-
-    @classmethod
-    def beside(cls, folder: Path, compose: ComposeFile) -> Env:
-        """The ones in the compose file's own folder: compose's .env, and what the services read."""
-        wanted = {DOT_ENV} | {name for service in compose.service_names() for name in compose.env_files(service)}
-        return cls({name: read_values([folder / name]) for name in wanted if (folder / name).is_file()})
-
-    @classmethod
-    def of_file(cls, path: Path) -> Env:
-        """One file for all of them."""
-        return cls(instead=read_values([path]))
-
-    def gives(self, wanted: list[str]) -> dict[str, str]:
-        """What a container reading these env files is given."""
-        if self.instead is not None:
-            return dict(self.instead) if wanted else {}
-        return {name: value for file in wanted for name, value in self.files.get(file, {}).items()}
-
-    def all(self) -> dict[str, str]:
-        """Everything in them, for what's only drawn or checked."""
-        return self.fills([name for name in self.files if name != DOT_ENV])
-
-    def fills(self, wanted: list[str]) -> dict[str, str]:
-        """What compose fills ${NAMES} in with, for a service reading these."""
-        return {**self.files.get(DOT_ENV, {}), **(self.instead or {}), **self.gives(wanted)}
-
-
 # -- from compose --------------------------------------------------------------------------------
 
-def from_compose(compose: ComposeFile, env: Env = Env()) -> tuple[spec.Stack, list[str]]:
+def from_compose(compose: ComposeFile, env: Env = Env()) -> tuple[spec.Resolved, list[str]]:
     """The stack a compose file holds, and what the JSON has no place for, in words. Raises
     ExchangeError."""
     name = compose.name()
@@ -97,21 +62,16 @@ def from_compose(compose: ComposeFile, env: Env = Env()) -> tuple[spec.Stack, li
             raise ExchangeError(said if said.startswith(f"{service}: ") else f"{service}: {said}") from None
         hoppers.append(hopper)
         notes += _unsaid_mounts(compose, service, hopper, env)
-    return spec.Stack(name, tuple(hoppers)), _unsaid_variables(compose, services, env) + notes
+    return spec.Resolved(name, tuple(hoppers)), _unsaid_variables(compose, services, env) + notes
 
 
 def _hopper(compose: ComposeFile, service: str, stack: str, env: Env) -> contract.Hopper:
     files = compose.env_files(service)
     values = env.fills(files)
-    given = {}
-    for name, value in env.gives(files).items():
-        if _is_a_setting(name) or name in PLAIN:
-            given[name] = value
-        elif name in KNOWN and value.strip():
-            given[name] = f"${{{name}}}"
+    given = env.gives_a_hopper(files)
     for name, written in compose.environment(service).items():
         written = f"${{{name}}}" if written is None else written        # NAME alone: compose passes its own on
-        if _is_a_setting(name) or name in PLAIN:
+        if is_a_setting(name) or name in settings.NO_SECRET:
             given[name] = _filled(name, written, values)
         else:
             given[name] = _referred(name, written, values)
@@ -120,11 +80,6 @@ def _hopper(compose: ComposeFile, service: str, stack: str, env: Env) -> contrac
               "data": _data_root(compose, service, stack, hopper.name, values),
               "env_file": files[0] if files else ""}
     return replace(hopper, docker={key: value for key, value in docker.items() if value})
-
-
-def _is_a_setting(name: str) -> bool:
-    """One of hopper's own, which the JSON has a value for; a secret of hopper's isn't."""
-    return name.startswith("HOPPER_") and name not in settings.SECRETS
 
 
 def _filled(name: str, written: str, values: Mapping[str, str]) -> str:
@@ -188,7 +143,7 @@ def _unsaid_variables(compose: ComposeFile, services: list[str], env: Env) -> li
 
 # -- to compose ----------------------------------------------------------------------------------
 
-def to_compose(stack: spec.Stack, setup: Setup = DEFAULT_SETUP) -> str:
+def to_compose(stack: spec.Resolved, setup: Setup = DEFAULT_SETUP) -> str:
     """The compose file for a stack: what templates writes for a new one, with these hoppers.
     setup says what the JSON doesn't. Raises ExchangeError."""
     first = next((hopper.docker for hopper in stack.hoppers if hopper.docker), {})
