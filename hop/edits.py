@@ -26,7 +26,7 @@ from __future__ import annotations
 from pathlib import PurePosixPath
 
 from hopper.spec import contract, folders
-from hopper.spec.graph import OUTPUT
+from hopper.spec.old_graph import OUTPUT
 
 from . import blueprint, templates
 from .compose import project_name_problem

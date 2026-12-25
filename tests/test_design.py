@@ -12,7 +12,9 @@ from hop.compose import ComposeFile
 from hop.env import Env
 from hop.exchange import from_compose
 from hop.language import HopError, compile_hop
+from hop.language.printer import print_hop
 from hop.stack import Stack
+from hop.translate import read_stack
 from hopper.spec import design, resolved
 from hopper.spec.contract import ContractError
 
@@ -267,6 +269,62 @@ class StackTests(unittest.TestCase):
         stack = Stack.open(self.folder / "pdf.stack")
         self.assertEqual(stack.env.all()["TOKEN"], "hush")
         self.assertNotIn("hush", repr(stack) + str(stack) + stack.to_stack() + stack.to_json())
+
+
+class CrossingTests(unittest.TestCase):
+    """A hopper with its input in one share and its output in another. hopper renames files from its workspace
+    into its output and its unprocessed folder, so those three have to be together."""
+    HEAD = "stack s\n$from = <FROM>\n<FROM> = /volume2/downloads\n$to = /volume2/movies\n$in = $from(films)\n$out = $to(sorted)\n"
+
+    def compiled(self, *lines):
+        return compile_hop(self.HEAD + "\n".join(lines) + "\n", "s.hop")
+
+    def hopper(self, compiled, name):
+        return next(hopper for hopper in compiled.design.hoppers if hopper["name"] == name)
+
+    def test_it_works_on_its_output_s_side(self):
+        found = self.compiled("#a = (@move)", "$in > #a > $out")
+        a = self.hopper(found, "a")
+        self.assertEqual((a["workspace"], a["unprocessed"]), ("/volume2/movies/.hopper/a", "/volume2/movies/_unprocessed"))
+        self.assertEqual([(mistake.level, mistake.line) for mistake in found.mistakes], [("warning", 8)])
+        self.assertIn("reflink can't go from one share to another", found.mistakes[0].message)
+        self.assertIn("HOPPER_WORKSPACE: /volume2/movies/.hopper/a", found.text)
+        self.assertEqual(found.text.count("- /volume2/movies:/volume2/movies"), 1)
+        self.assertIn("- ${FROM:-/volume2/downloads}:${FROM:-/volume2/downloads}", found.text)
+
+    def test_its_staging_says_whether_it_was_meant(self):
+        for staging, level in (("copy", []), ("reflink", ["problem"])):
+            found = self.compiled(f"^s = ^base(--staging {staging})", "#a = (^s @move)", "$in > #a > $out")
+            self.assertEqual([mistake.level for mistake in found.mistakes], level)
+
+    def test_what_s_said_isn_t_changed(self):
+        found = self.compiled("#a = (@move)", "$bad = $from(bad)", "$in > #a > $out 2> $bad")
+        self.assertEqual(self.hopper(found, "a")["unprocessed"], "${FROM}/bad")
+        self.assertEqual([mistake.level for mistake in found.mistakes], ["problem"])
+
+    def test_one_fed_by_what_it_sets_aside(self):
+        """That pipe is on its output's side too."""
+        found = self.compiled("#a = (@move)", "#b = (@move)", "$odd = $to(odd)", "$in > #a > $out", "#a 2| #b > $out 2> $odd")
+        self.assertEqual([self.hopper(found, "a")["unprocessed"], self.hopper(found, "b")["input"]], ["/volume2/movies/.hopperstack/s/b"] * 2)
+        self.assertNotIn("workspace", self.hopper(found, "b"))
+        self.assertEqual([mistake.level for mistake in found.mistakes if mistake.level == "problem"], [])
+
+    def test_two_folders_of_one_share_are_one_mount(self):
+        text = "stack s\n$in = /volume2/books/_in\n$out = /volume2/books/out\n#a = (@move)\n$in > #a > $out\n"
+        found = compile_hop(text, "s.hop")
+        self.assertEqual((found.mistakes, "workspace" in found.design.hoppers[0]), ([], False))
+        self.assertIn("- /volume2/books:/volume2/books\n", found.text)
+        self.assertEqual(found.text.count("/volume2/books/"), 2)
+
+    def test_a_share_is_mounted_as_it_s_written(self):
+        found = compile_hop("stack s\n$x = //nas/share\n$in = $x(in)\n#a = (@move)\n$in > #a\n", "s.hop")
+        self.assertIn("- //nas/share://nas/share\n", found.text)
+
+    def test_printed_and_compiled_again_it_s_the_same(self):
+        found = self.compiled("#a = (@move)", "$in > #a > $out")
+        printed = print_hop(read_stack(found.text), "s.yaml", ComposeFile(found.text))
+        self.assertNotIn("HOPPER_WORKSPACE", printed)
+        self.assertEqual(compile_hop(printed, "s.hop", onto=found.text).text, found.text)
 
 
 if __name__ == "__main__":

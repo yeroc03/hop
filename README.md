@@ -43,10 +43,10 @@ flowchart LR
   h1 -- "*.epub" --> h2
   h1 -- "*.pdf" --> h3
   h1 -.-> f2
-  h2 -.-> f2
   h2 --> f3
-  h3 -.-> f2
+  h2 -.-> f2
   h3 --> f3
+  h3 -.-> f2
 ```
 
 - [The language](docs/language.md): how to write one
@@ -63,6 +63,7 @@ hop movies.hop movies.stack         the stack itself, its variables by their nam
 hop movies.stack movies.json        resolved, with the env file's values
 hop movies.hop                      as JSON, to the screen
 hop movies.yaml -t mermaid          as a diagram, for a page of Markdown
+hop movies.stack movies.graph       its hoppers and folders, and every line between them
 ```
 
 | Form | File | Read | Written |
@@ -71,18 +72,18 @@ hop movies.yaml -t mermaid          as a diagram, for a page of Markdown
 | `compose` | `.yaml` `.yml` | yes | yes |
 | `json` | `.json` | yes | yes |
 | `stack` | `.stack` | yes | yes |
-| `graph` | `.graph.json` | | yes |
+| `graph` | `.graph` | | yes |
 | `mermaid` | `.mmd` `.mermaid` | | yes |
 
 The file's name says which form it's in. `-f` and `-t` say it when the name doesn't, and `-` is
-standard input. `hop --help` has the rest. So far a `.stack` is made of a `.hop` or a `.json`, and only
-a `.json` is made of it ([why](docs/formats.md#the-stack-in-the-middle)).
+standard input. `hop --help` has the rest. So far a `.stack` can't be made of a compose file, nor a compose file or
+a `.hop` of a `.stack` ([why](docs/formats.md#the-stack-in-the-middle)).
 
 - **It never writes over a file** unless you say `--force`. After the first compile the compose file
   is usually the one you change.
 - **What's wrong is said at its line**, as a compiler does: `books.hop:19:9: error: #pdfs is never
   declared`. With an error nothing is written. A **problem** (two hoppers watching one folder, say) is a
-  stack that can be written but shouldn't be run.
+  stack that can be written but shouldn't be run. A **warning** is something to know.
 - **It exits** with 0 when all is well, 1 when the stack was written but has problems, and 2 when nothing
   was written.
 - **`${NAMES}` are filled in** from the env files beside the file, as compose does it, or from
@@ -112,4 +113,4 @@ ln -s ~/.local/share/hop/bin/hop ~/.local/bin/hop
 
 hopper has to be the one in `external/hopper`. There's an unrelated package with that name on PyPI.
 
-From a clone, without installing it: `pip install yaml-edit==0.2.1`, then `python3 -m hop`.
+From a clone, without installing it: `pip install yaml-edit==0.2.1 networkx`, then `python3 -m hop`.

@@ -6,8 +6,9 @@
     hop movies.stack movies.json        resolved, with the env file's values
     hop movies.hop                      as JSON, to the screen
     hop movies.yaml -t mermaid          as a diagram, for a page of Markdown
+    hop movies.stack movies.graph       its hoppers and folders, and every line between them
 
-The format is in the file's name: .hop, .yaml (compose), .stack, .json, .graph.json, .mmd (mermaid).
+The format is in the file's name: .hop, .yaml (compose), .stack, .json, .graph, .mmd (mermaid).
 -f and -t say it when the name doesn't. With no file to write it goes to standard output, as JSON
 unless -t says otherwise. A file of - is standard input.
 

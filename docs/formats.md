@@ -6,13 +6,14 @@
 | **compose** | what Docker runs | deploying it |
 | **json** | hopper's own form ([field by field](https://github.com/yeroc03/hopper/blob/main/docs/stack.md)) | giving it to another program, or to a hopper |
 | **stack** | the same JSON, [as it was designed](https://github.com/yeroc03/hopper/blob/main/docs/stack.md#a-stack-as-its-designed): its variables by their names, and only what was chosen | keeping it, changing it, moving it to another machine |
-| **graph** | how the hoppers join, as JSON | drawing it, or asking questions about it |
+| **graph** | its hoppers and folders, and every line between them | looking at, or drawing it with another program |
 | **mermaid** | a diagram | a page of Markdown |
 
 ## The stack in the middle
 
 A `.stack` is to be what every form is read into, and written from. A `.hop` is compiled straight to one, and a
-`.json` is one already. The rest still goes by way of a compose file, as all of it did, so for now:
+`.json` is one already. What's wrong with them, their `.graph` and their diagram are worked out from it. A compose file
+still goes its own way, as all of it did, so for now:
 
 | | |
 |---|---|
@@ -20,7 +21,8 @@ A `.stack` is to be what every form is read into, and written from. A `.hop` is 
 | `hop movies.json movies.stack` | yes |
 | `hop movies.stack movies.json` | yes: resolved, with the env file's values |
 | `hop movies.yaml movies.stack` | not yet |
-| a `.stack` to a `.yaml`, a `.hop` or a diagram | not yet |
+| `hop movies.stack movies.graph`, or a diagram | yes |
+| a `.stack` to a `.yaml` or a `.hop` | not yet |
 
 In Python it's a `Stack`, a `.stack` and its env file together:
 
@@ -76,46 +78,62 @@ Two things to keep in mind:
 
 ## The graph
 
+A `.graph` is the stack with every line between its hoppers and folders worked out: which hopper watches a
+folder, which ones fill it, and which files a splitter sends which way. It's for a person to look at, and for a
+program in another language that wants to draw a stack or follow a file through it. Some of the README's example:
+
 ```json
 {
-  "graph": 1,
-  "stack": "books",
-  "hoppers": [
-    {
-      "name": "split",
-      "runs": "move",
-      "input": "/volume2/books/_download",
-      "output": "/volume2/books/.hopperstack/books",
-      "unprocessed": "/volume2/books/_unsorted"
-    }
+  "directed": true,
+  "multigraph": true,
+  "graph": {
+    "stack": "books",
+    "variables": {"PROCESSORS": null},
+    "hoppers": [
+      {"name": "pdfs", "process": {"kind": "standard", "name": "move"}, "postprocess": [{"kind": "standard", "name": "delete"}], "docker": {"env_file": "stack.env"}}
+    ]
+  },
+  "nodes": [
+    {"id": "#pdfs", "kind": "hopper"},
+    {"id": "/volume2/books/sorted", "kind": "folder", "written": "/volume2/books/sorted"}
   ],
-  "links": [
-    {
-      "from": "split",
-      "to": "pdfs",
-      "kind": "output",
-      "folder": "/volume2/books/.hopperstack/books/pdfs",
-      "files": ["*.pdf"]
-    }
-  ],
-  "folders": [
-    {
-      "path": "/volume2/books/_download",
-      "watched_by": ["split"],
-      "filled_by": [],
-      "set_aside_by": []
-    }
+  "edges": [
+    {"source": "#split", "target": "/volume2/books/.hopperstack/books/pdfs", "exit": "output", "files": ["*.pdf"], "key": 0},
+    {"source": "/volume2/books/.hopperstack/books/pdfs", "target": "#pdfs", "key": 0},
+    {"source": "#pdfs", "target": "/volume2/books/sorted", "exit": "output", "key": 0}
   ]
 }
 ```
 
-| | Is |
-|---|---|
-| `graph` | `1`, this form's version |
-| `hoppers` | each one, what it runs in a word, and its three folders |
-| `links` | which hopper feeds which: `kind` is `output`, or `unprocessed` for what one couldn't place and the other tries. `folder` is the one between them. `files`, for a splitter, is the globs it sends that way |
-| `folders` | every folder they use, and which hoppers watch it, fill it, and set files aside in it |
+It's hopper's form, [described in its spec](https://github.com/yeroc03/hopper/blob/main/docs/spec.md#a-graphs-file),
+and [networkx](https://networkx.org)'s own, so `networkx.node_link_graph` reads it. The hoppers are the `.stack`'s,
+without their folders: those are the lines. The folders have the values the env file gives them, as in a `.json`;
+everything else stays by name.
 
-Nobody writes the links down. They're worked out from the folders, by
-[hopper's rules](https://github.com/yeroc03/hopper/blob/main/docs/stack.md#how-they-join). So a graph can be
-made of a stack, and never the other way.
+It's only written. The `.stack` it's made from says the same in fewer words.
+
+## What's wrong with a stack
+
+hop asks the graph what's wrong with a stack, whatever it was read from:
+
+- a hopper has no input, or two hoppers watch one folder, or one watches a folder inside another's;
+- files can go round in a circle;
+- a hopper waits for files that nothing sends it, or a splitter sends some where nobody takes them;
+- a folder is among another stack's, or among the hoppers' workspaces;
+- a pipeline leaves its share.
+
+**Shares.** Two hoppers that are joined have a folder in common, so a pipeline only changes share inside a hopper: one
+that takes its files in `/volume2/downloads`, say, and puts them in `/volume2/movies`. A reflink can't go from one share
+to another, so what's said goes by that hopper's `--staging`:
+
+| `--staging` | |
+|---|---|
+| `reflink` | a problem: it can't work |
+| `reflink-or-copy`, as it is by default | a warning: each file may be copied in full |
+| `copy` | nothing: you know |
+
+On a Synology a share is `/volume2/movies`. Anywhere else a path can't say where a disk is mounted, so hop takes the
+first folder (`/srv`), and `hopper check` finds the rest on the machine itself.
+
+A compose file still goes by the older rule, that a hopper's folders in two shares are always a problem. That changes
+when a compose file is read into a `.stack`.

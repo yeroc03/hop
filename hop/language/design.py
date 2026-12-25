@@ -8,6 +8,7 @@ in no order: a file whose lines are shuffled is the same stack.
     #a *.x | #b     a's output is .hopperstack/<stack>, and one of move's rules puts *.x in b/
     #a 2| #b        what a sets aside goes to b's folder
     #a *.x > $f     one of move's rules, into the part of a's output that $f is
+    $x > #a > $y    in two shares: a works in $y's, where it renames files from its workspace into place
 
 Only what the .hop says is in it: what's left to hopper is left out, a hopper nobody gave an input
 has none, and a folder no hopper uses is among the unattached. Nothing here knows of compose, but
@@ -77,7 +78,7 @@ class Designer:
         limits = self.settings(plan, {**plan.preprocessor, **said.settings})
         steps = [{**self.code(step[0], step[1:]), **limits["postprocess"]} for step in self.steps(plan)]
         found = {"name": plan.name, "input": self.input(plan), "output": self.output(plan),
-                 "unprocessed": self.unprocessed(plan), "preprocess": limits["preprocess"],
+                 "unprocessed": self.unprocessed(plan), "workspace": self.workspace(plan), "preprocess": limits["preprocess"],
                  "process": {**self.process(plan), **limits["process"]}, "postprocess": steps,
                  "environment": limits["environment"], "docker": {"env_file": self.names.env} if self.names.env else None}
         return {key: value for key, value in found.items() if value}
@@ -100,26 +101,42 @@ class Designer:
                 return
             plan = self.plans[plan.fed_by.feeder]
 
-    def roots(self, plan: Plan) -> list[str]:
-        """The top folder a hopper works in (its share): its input's, or the first hopper's that feeds it,
-        or that of any folder that one names; then the others its folders are in."""
-        *_, first = self.upstream(plan)
+    def taken_from(self, plan: Plan) -> str:
+        """The top folder (the share) a hopper takes its files in: its input's; or, of one that's fed, the one
+        the hopper that feeds it puts them in; or that of any folder the first of them names."""
+        for one in self.upstream(plan):
+            if one is not plan and one.output is not None and not one.pipes:
+                return one.output.root                      # what one sets aside is beside its output
+            first = one
         named = folders_of(first)
         if not named:
             raise error_at(f"#{plan.name} works in no share: none of its folders, nor its feeders', "
                            "is named. Give the first hopper an input ($folder > #hopper)", plan.hopper)
-        found = [folder.root for folder in (first.input or named[0], *folders_of(plan))]
+        return (first.input or named[0]).root
+
+    def put_in(self, plan: Plan) -> str:
+        """The top folder a hopper puts its files in."""
+        return plan.output.root if plan.output is not None and not plan.pipes else self.taken_from(plan)
+
+    def crosses(self, plan: Plan) -> bool:
+        """Whether those are two shares, or could be: only two paths typed out in full can say they're one."""
+        taken, put = (self.text(root) for root in (self.taken_from(plan), self.put_in(plan)))
+        return taken != put and (folders.share(taken) is None or folders.share(taken) != folders.share(put))
+
+    def roots(self, plan: Plan) -> list[str]:
+        """The top folders a hopper's folders are in, its input's first."""
+        found = [self.taken_from(plan), *(folder.root for folder in folders_of(plan))]
         return [self.text(root) for root in dict.fromkeys(found)]
 
     def pipe(self, plan: Plan, taker: str | None = None) -> str:
         """The folder between a hopper and one it feeds, or, for no one, the one that holds them all."""
-        return folders.chain_folder(self.roots(plan)[0], self.names.stack, taker)
+        return folders.chain_folder(self.text(self.put_in(plan)), self.names.stack, taker)
 
     # -- its folders ------------------------------------------------------------------------------
 
     def input(self, plan: Plan) -> str | None:
         if plan.fed_by is not None:
-            return self.pipe(plan, plan.name)
+            return self.pipe(self.plans[plan.fed_by.feeder], plan.name)
         return self.text(plan.input.path) if plan.input is not None else None
 
     def output(self, plan: Plan) -> str | None:
@@ -138,9 +155,11 @@ class Designer:
 
     def unprocessed(self, plan: Plan) -> str | None:
         """Where it's told to. One that's fed and isn't told sets aside where its feeder does, unless a
-        hopper takes that."""
+        hopper takes that. One that crosses shares sets aside beside its output."""
         if plan.aside_pipe is not None:
             return self.pipe(plan, plan.aside_pipe.taker)
+        if plan.aside is None and self.crosses(plan):
+            return f"{self.text(self.put_in(plan))}/{folders.UNPROCESSED}"
         for one in self.upstream(plan):
             if one.aside_pipe is not None:
                 return None
@@ -150,6 +169,10 @@ class Designer:
             return None
         there, here = (folders.beside(self.input(at) or "", folders.UNPROCESSED) for at in (one, plan))
         return there if there != here else None         # hopper's own, where the first one is
+
+    def workspace(self, plan: Plan) -> str | None:
+        """hopper's own is beside its input, which will do unless it crosses shares."""
+        return f"{self.text(self.put_in(plan))}/{folders.default_workspace(plan.name)}" if self.crosses(plan) else None
 
     def unattached(self) -> tuple[str, ...]:
         """The folders that are declared and that nothing uses: no hopper, nor another folder inside it."""

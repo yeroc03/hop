@@ -9,6 +9,7 @@ This goes when the checks and the compose file are the .stack's too.
 """
 from __future__ import annotations
 
+import os.path
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 from typing import Any
@@ -58,10 +59,12 @@ def add(stack: Stack, item: dict[str, Any], roots: list[str], as_compose: dict[s
     def text(value: str | None) -> str | None:
         return None if value is None else spelled(value, as_compose)
 
-    watched, aside, workspace = item.get("input"), item.get("unprocessed"), None
+    watched, aside, workspace = item.get("input"), item.get("unprocessed"), item.get("workspace")
     if is_fed:
         aside = aside or folders.beside(watched, folders.UNPROCESSED)
-        workspace = folders.beside(watched, folders.default_workspace(item["name"]))
+        workspace = workspace or folders.beside(watched, folders.default_workspace(item["name"]))
+    if len(roots) > 1 and len({folders.share(root) for root in roots}) == 1 and folders.share(roots[0]):
+        roots = [os.path.commonpath(roots)]                 # two folders of one share: files are renamed between them
     steps = item.get("postprocess", [])
     hopper = edits.add_hopper(stack, item["name"], text(roots[0]), setup=setup)
     hopper.input, hopper.output, hopper.unprocessed, hopper.workspace = map(
@@ -69,7 +72,7 @@ def add(stack: Stack, item: dict[str, Any], roots: list[str], as_compose: dict[s
     hopper.process = text(process_line(item["process"]))
     hopper.postprocess = text(steps_lines(steps))
     for root in map(text, roots[1:]):
-        hopper.mounts.append(Mount(root, root))             # checks.one_share says so
+        hopper.mounts.append(Mount(root, root))
     for one in (item["process"], *steps):                   # code you're working on, at its own path
         path = text(one.get("location"))
         if one["kind"] == contract.PATH and not any(at_its_own_path(path, mount) for mount in hopper.mounts):

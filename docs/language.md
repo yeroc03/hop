@@ -147,8 +147,13 @@ $download = $movies(_download)           // /volume2/movies/_download
 $library  = <LIBRARY>                    // a variable's value
 ```
 
-Start from the share, and put the rest inside it. Files move between a hopper's folders by being
-renamed, so they have to be in one share, and this is how hop knows which.
+Start from the share, and put the rest inside it: that's how hop knows which share a folder is in. Files move
+between a hopper's folders by being renamed, and a rename stays inside one share.
+
+A hopper can take its files in one share and put them in another. It then works in its output's: hop puts its
+workspace there, and its unprocessed folder if you don't say where. The files have to get across first, so there's a
+warning that they may be copied in full, unless `^base(--staging copy)` says you know
+([more](formats.md#whats-wrong-with-a-stack)).
 
 A folder can say how files are laid out in it, in `move`'s fields. Then only `@move` can fill it:
 

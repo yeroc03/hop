@@ -6,11 +6,11 @@ from pathlib import Path
 
 from helpers import TESTS
 
-from hop.drawing import graph, mermaid
+from hop.drawing import mermaid
 from hop.formats import FORMATS, READ
-from hop.language import compile_hop
+from hop.language import compile_hop, design_hop
 from hop.language.names import BUILT_IN_PROCESSORS
-from hopper.spec import contract, settings
+from hopper.spec import contract, graph, settings
 
 ROOT = TESTS.parent
 PAGES = [ROOT / "README.md", *sorted((ROOT / "docs").glob("*.md"))]
@@ -37,16 +37,15 @@ class ExampleTests(unittest.TestCase):
 
     def test_the_readme_s_diagram_is_its_example_s(self):
         readme = ROOT / "README.md"
-        self.assertEqual(mermaid(graph(compile_hop(blocks(readme, "hop")[0]).stack)), blocks(readme, "mermaid")[0])
+        self.assertEqual(mermaid(graph.to_graph(design_hop(blocks(readme, "hop")[0]).design)), blocks(readme, "mermaid")[0])
 
     def test_the_graph_shown_is_the_readme_s_example_s(self):
-        """Not all of it: each entry that's shown is there."""
-        made = graph(compile_hop(blocks(ROOT / "README.md", "hop")[0]).stack)
-        shown = json.loads(next(text for text in blocks(ROOT / "docs" / "formats.md", "json") if '"graph"' in text))
-        self.assertEqual((list(shown), shown["stack"]), (list(made), made["stack"]))
-        for part in ("hoppers", "links", "folders"):
-            for one in shown[part]:
-                self.assertIn(one, made[part])
+        """Not all of it: each line that's shown is there."""
+        made = graph.write(graph.to_graph(design_hop(blocks(ROOT / "README.md", "hop")[0]).design))
+        shown = next(text for text in blocks(ROOT / "docs" / "formats.md", "json") if '"graph"' in text)
+        self.assertEqual(json.loads(shown)["graph"]["stack"], json.loads(made)["graph"]["stack"])
+        for line in shown.splitlines():
+            self.assertIn(line.rstrip(","), [one.rstrip(",") for one in made.splitlines()])
 
 
 class TableTests(unittest.TestCase):

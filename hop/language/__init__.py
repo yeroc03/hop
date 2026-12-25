@@ -100,7 +100,7 @@ def compile_hop(text: str, file: str = "stack.hop", folder: Path | None = None,
     designed = design_of(names, facts)
     built = build(names, facts, str(Path(file).with_suffix(".yaml")), setup, designed)
     mistakes += designed.mistakes
-    mistakes += check(built.stack, names, facts, values)
+    mistakes += check(designed.design, names, facts, values)
     if onto is None:
         text = write(built, file, setup)
     else:

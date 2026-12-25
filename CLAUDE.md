@@ -14,16 +14,16 @@ What a hopper is comes from hopper (`external/hopper`, a git submodule: clone wi
 and only from its spec, `hopper.spec`. `external/hopper/docs/spec.md` and `docs/stack.md` describe it.
 
 ```
-.hop ──compile──▶  a .stack  ──▶ .stack, .json
-                      │
-                      ▼             ──▶ .hop
-.yaml ─────────▶  a compose file    ──▶ .json
-.json ─────────▶                    ──▶ graph ──▶ mermaid
+.hop ──compile──▶              ──▶ .stack, .json
+.json ─────────▶   a .stack    ──▶ its graph ──▶ .graph, mermaid, what's wrong with it
+.stack ────────▶      │
+                      ▼
+.yaml ─────────▶  a compose file    ──▶ .hop, .json
 ```
 
 **A redesign is under way** (the project's `claude/hopper/redesign.md`: read it first). The `.stack` is to be what every
-form is read into and written from. The `.hop` compiles to one (step 2); the compose file, the rules and the graph still
-go the old way, by `model.py`, and move in steps 3 to 5.
+form is read into and written from. The `.hop` compiles to one (step 2); the rules, the `.graph` and mermaid are asked
+of its graph (step 3). The compose file still goes the old way, by `model.py`, and moves in steps 4 and 5.
 
 ## Rules that must not be broken
 
@@ -38,7 +38,8 @@ go the old way, by `model.py`, and move in steps 3 to 5.
    stack nobody changed comes back byte for byte.
 5. **hopper's rules are hopper's.** `blueprint.py` reads settings through `hopper.spec`, with what compose needs
    around it. Nothing else of hopper is imported, and nothing of hopper-yard (`test_boundaries.py`).
-6. **The compiler never invents or repairs.** A line that can't work is a problem at that line.
+6. **The compiler never invents or repairs.** A line that can't work is a problem at that line. (What nobody said, it
+   fills in: a hopper between two shares works in its output's, or it couldn't start.)
 7. **hop never writes over a file** without `--force`.
 8. **What a hopper is, is hopper's.** `stack.Stack` holds a `Design` and an `Env` and has methods; it has no field for
    an input or a processor, or there are two models again (`test_boundaries`).
@@ -55,7 +56,9 @@ hop/
                 read_values
   exchange.py   compose <-> hopper's JSON. from_compose: each hopper from its service, its env files filled
                 in or named; to_compose: templates' new file, _shares worked out from the folders
-  drawing.py    graph (from hopper.spec.graph) and mermaid (from graph's result)
+  rules.py      what's wrong with a stack, asked of its graph (hopper.spec.graph): a small function a rule, check asks
+                them all. Problem, with its level
+  drawing.py    mermaid: a stack's graph, walked. of_compose: the graph of a compose file, until it's read into a .stack
   variables.py  compose's ${NAMES}: parts, fill (values), refer (names), names; read_env (an env file, as compose reads it);
                 by_name and spelled (${X:-default} to a .stack's ${X}, its default kept apart, and back)
   blueprint.py  hopper's rules, through hopper.spec: settings as compose writes them, same_meaning,
@@ -65,7 +68,8 @@ hop/
   model.py      Stack, Hopper, Folder, Share, Mount: plain data, folders worked out from the hoppers
   translate.py  read_stack (text -> Stack), write_stack (Stack -> text, in place)
   templates.py  what's written new: a stack's file, a hopper's service; Setup
-  checks.py     the stack's checks, a small function each; check_stack runs them all
+  checks.py     rules.py's questions as asked of a compose file (model.Stack): what hopper-yard's board uses. Goes in
+                steps 4 and 5
   edits.py      actions on a stack: add_hopper, connect, fan_out, connect_aside ... (hopper-yard's board)
   language/     the .hop compiler, in stages: tokens, parse, names, facts, design (each hopper from its facts: a .stack).
                 Then, until a compose file is made of a .stack too: build (the .stack as model.Stack), checks, write
@@ -87,8 +91,10 @@ python3 -m hop tests/stacks/hop/tv.hop   # from a clone (needs yaml-edit)
   (`helpers.compose_problem`).
 - `tests/test_docs.py` compiles every ```` ```hop ```` block in the documentation and compares its tables with the
   code. A fragment that isn't a whole file is a ```` ```text ```` block.
-- yaml-edit (pinned, 0.2.1) is the only dependency besides hopper. hopper isn't listed in `pyproject.toml`, since
-  PyPI has a stranger's package of that name.
+- yaml-edit (pinned, 0.2.1) and networkx (hopper's graph stands on it) are the only dependencies besides hopper. hopper
+  isn't listed in `pyproject.toml`, since PyPI has a stranger's package of that name.
+- A rule that changes in `rules.py` changes in `checks.py` too while both are there. The one difference meant is the
+  share rule: a compose file's hopper with folders in two shares is always a problem.
 - hopper-yard's hop tab prints a stack, and compiles the edit back onto its file, on real stacks. With nothing edited
   the file must not change, and what hop has no words for is said in a comment (`PrintingTests`). It holds because
   `write_onto` compares the .hop with what hop said of the file before: don't add a rule for each thing to keep.
@@ -107,7 +113,7 @@ python3 -m hop tests/stacks/hop/tv.hop   # from a clone (needs yaml-edit)
 Lifted out of hopper-yard 0.10.1 with its history (2026-12-21). hopper-yard has it as a submodule, `external/hop`,
 since its 0.11.0.
 
-`external/hopper` is at hopper's 0.16.0 (10a376c). hopper-yard checks that its own hopper is the same commit.
+`external/hopper` is at hopper's 0.17.0 (44ae29a). hopper-yard checks that its own hopper is the same commit.
 
 Not done: `overlapping_globs` (`language/checks.py`) uses `fnmatch`, which isn't hopper's rule (`rules.match`): it
 misses `*.jpg` after `*.JPG`. Not a plain swap, since `a.nfo` after `/*.nfo` must stay quiet. A fan-in through an unnamed folder (`#a | #movies` and `#b | #movies`), which hop can't say and the printer
