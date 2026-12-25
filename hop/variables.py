@@ -7,12 +7,10 @@
     $$                       a dollar sign
 
 A default can hold variables of its own. ``fill`` gives the text compose would use, and
-``fill_known`` as much of it as the values say.
-``refer`` is for a text that will be passed around: a variable that has a value keeps its
-name there, since nobody can tell from outside which ones are secrets. ``read_env`` reads
-an env file, where they come from. ``by_name`` and ``spelled`` go to a .stack and back, where a
-variable is ${NAME} and its default is kept apart. ``for_compose`` is for a text of our own that compose has
-to pass on as it is, and ``as_typed`` takes it back.
+``fill_known`` as much of it as the values say. ``read_env`` reads an env file, where they come from.
+``by_name`` and ``spelled`` go to a .stack and back, where a variable is ${NAME} and its default is kept apart: that's
+how a stack is passed around, since nobody can tell from outside which variables are secrets. ``for_compose`` is for a
+text of our own that compose has to pass on as it is, and ``as_typed`` takes it back.
 """
 from __future__ import annotations
 
@@ -33,11 +31,28 @@ class Unset(Exception):
         self.name = name
 
 
+class Unsayable(Exception):
+    """What a compose file says and a .stack has no way to. The message says what."""
+
+
 @dataclass(frozen=True)
 class Variable:
     name: str
     how: str = ""               # "", or :- - :? ? :+ +
     other: str = ""             # the default, the message, or what's there instead
+
+    def default(self) -> str | None:
+        """Its default, as a .stack has it: None when there is none. Raises Unsayable."""
+        if self.how.endswith("+"):
+            raise Unsayable(f"{self.written()} is one thing when {self.name} has a value and another when it hasn't: a .stack can't say that")
+        if not self.how.endswith("-"):
+            return None
+        if names(self.other):
+            raise Unsayable(f"{self.name}'s default is written with another variable: a .stack can't say that")
+        return as_typed(self.other)
+
+    def written(self) -> str:
+        return f"${{{self.name}{self.how}{self.other}}}"
 
 
 def parts(text: str) -> Iterator[str | Variable]:
@@ -83,27 +98,16 @@ def fill(text: str, values: Mapping[str, str]) -> str:
     a default: compose would refuse it, or put nothing there."""
     def missing(variable: Variable) -> str:
         raise Unset(variable.name)
-    return _text(text, values, lambda variable: values[variable.name], missing)
+    return _text(text, values, missing)
 
 
 def fill_known(text: str, values: Mapping[str, str]) -> str:
     """The text as compose would have it, but for a variable with neither a value nor a default,
     which stays."""
-    def as_written(variable: Variable) -> str:
-        return f"${{{variable.name}{variable.how}{variable.other}}}"
-    return _text(text, values, lambda variable: values[variable.name], as_written)
+    return _text(text, values, Variable.written)
 
 
-def refer(text: str, values: Mapping[str, str]) -> str:
-    """The text with each variable by its name, ${NAME}, whatever its value. Only a default that
-    would be used is written out: it's in the file for all to see."""
-    def name(variable: Variable) -> str:
-        return f"${{{variable.name}}}"
-    return _text(text, values, name, name)
-
-
-def _text(text: str, values: Mapping[str, str], known: Callable[[Variable], str],
-          missing: Callable[[Variable], str]) -> str:
+def _text(text: str, values: Mapping[str, str], missing: Callable[[Variable], str]) -> str:
     found = []
     for part in parts(text):
         if isinstance(part, str):
@@ -112,23 +116,25 @@ def _text(text: str, values: Mapping[str, str], known: Callable[[Variable], str]
         value = values.get(part.name)
         has = bool(value) if part.how.startswith(":") else value is not None
         if part.how.endswith("+"):
-            found.append(_text(part.other, values, known, missing) if has else "")
+            found.append(_text(part.other, values, missing) if has else "")
         elif has:
-            found.append(known(part))
+            found.append(value)
         elif part.how.endswith("-"):
-            found.append(_text(part.other, values, known, missing))
+            found.append(_text(part.other, values, missing))
         else:
             found.append(missing(part))
     return "".join(found)
 
 
-def by_name(text: str, defaults: dict[str, str | None]) -> str:
-    """A folder or an address from a compose file as a .stack has it: each variable by its name alone,
-    ${BOOKS}, and its default (None: it has none) put in defaults, if it isn't there yet."""
+def by_name(text: str, defaults: dict[str, str | None] | None = None) -> str:
+    """A text from a compose file as a .stack has it: each variable by its name alone, ${BOOKS}, and its
+    default (None: it has none) put in defaults, if it isn't there yet. Raises Unsayable."""
     found = []
     for part in parts(text):
         if isinstance(part, Variable):
-            defaults.setdefault(part.name, as_typed(part.other) if part.how.endswith("-") else None)
+            default = part.default()
+            if defaults is not None:
+                defaults.setdefault(part.name, default)
             part = f"${{{part.name}}}"
         found.append(part)
     return "".join(found)
@@ -174,7 +180,7 @@ def read_env(text: str, before: Mapping[str, str] | None = None) -> dict[str, st
         else:
             written = COMMENT.sub("", line["plain"]).strip() if line["double"] is None else \
                 ESCAPED.sub(lambda escape: ESCAPES.get(escape[1], escape[1]), line["double"])
-            value = _text(written, known, lambda variable: known[variable.name], lambda variable: "")
+            value = _text(written, known, lambda variable: "")
         known[line["name"]] = found[line["name"]] = value
     return found
 

@@ -7,8 +7,8 @@ from pathlib import Path
 from helpers import TESTS
 
 from hop.drawing import mermaid
-from hop.formats import FORMATS, READ
-from hop.language import compile_hop, design_hop
+from hop.formats import FORMATS, ONLY_WRITTEN
+from hop.language import compile_hop
 from hop.language.names import BUILT_IN_PROCESSORS
 from hopper.spec import contract, graph, settings
 
@@ -33,15 +33,15 @@ class ExampleTests(unittest.TestCase):
         self.assertGreaterEqual(len(found), 4)
         for name, text in found:
             with self.subTest(name, first=text.splitlines()[0]):
-                self.assertEqual(compile_hop(text, "example.hop").mistakes, [])
+                self.assertEqual(compile_hop(text).mistakes, [])
 
     def test_the_readme_s_diagram_is_its_example_s(self):
         readme = ROOT / "README.md"
-        self.assertEqual(mermaid(graph.to_graph(design_hop(blocks(readme, "hop")[0]).design)), blocks(readme, "mermaid")[0])
+        self.assertEqual(mermaid(graph.to_graph(compile_hop(blocks(readme, "hop")[0]).design)), blocks(readme, "mermaid")[0])
 
     def test_the_graph_shown_is_the_readme_s_example_s(self):
         """Not all of it: each line that's shown is there."""
-        made = graph.write(graph.to_graph(design_hop(blocks(ROOT / "README.md", "hop")[0]).design))
+        made = graph.write(graph.to_graph(compile_hop(blocks(ROOT / "README.md", "hop")[0]).design))
         shown = next(text for text in blocks(ROOT / "docs" / "formats.md", "json") if '"graph"' in text)
         self.assertEqual(json.loads(shown)["graph"]["stack"], json.loads(made)["graph"]["stack"])
         for line in shown.splitlines():
@@ -63,7 +63,7 @@ class TableTests(unittest.TestCase):
     def test_the_forms(self):
         rows = {cells[0].strip("`"): cells for cells in table("README.md", "Using it")}
         self.assertEqual({name: tuple(re.findall(r"`(\.[\w.]+)`", cells[1])) for name, cells in rows.items()}, FORMATS)
-        self.assertEqual(tuple(name for name, cells in rows.items() if cells[2] == "yes"), READ)
+        self.assertEqual([name for name, cells in rows.items() if cells[2] != "yes"], list(ONLY_WRITTEN))
         self.assertEqual(list(rows), list(FORMATS))
 
 

@@ -2,19 +2,32 @@
 
 ## Unreleased
 
-- **A `.hop` compiles straight to a `.stack`** (hopper 0.16.0's form of a stack as it's designed): `hop movies.hop
-  movies.stack`. Variables stay variables, and it says only what the `.hop` says. It needs no env file. `hop
-  movies.stack movies.json` resolves one with the env file's values. A compose file can't be made of a `.stack` yet
+- **Every form is read into a `.stack`, and written from one** (hopper's form of a stack as it's designed, its variables by
+  their names). So any form that can be read can be written as any other, a compose file and a `.hop` too, by one way
   ([the forms](docs/formats.md#the-stack-in-the-middle)).
-- `hop FROM TO` is enough: `hop movies.hop movies.yaml`. `-o` still works.
-- `hop.stack.Stack`, for Python: a stack and its env file, with `open`, `only`, `to_stack`, `to_json` and `save`.
+- **The command is `hop FROM [TO]`.** `hop movies.hop` puts the `.stack` on the screen (it was JSON), and `-t` says as
+  what instead. `hop movies.hop movies.yaml` writes a file, whose name says as what. `-o` and `-f` are gone: a file's name
+  says what it is, and hop sees for itself what comes down a pipe (`-`).
+- **`--force` on a compose file writes into it**: only the values that differ are set, and its comments and all else stay. It
+  wrote a new file over it. A `.hop` that's there and says the same stays as it is; one that doesn't is printed again with
+  its own names.
+- **The stack's web page is no longer put in unasked.** `--web-ui` adds it, `--web-port N` on a port of its own.
+- **A hopper's mounts are worked out from its folders** each time, and follow them.
+- **Folders that nothing uses are kept**: `unattached_folders`, in a compose file under `x-hopper-yard`.
+- `hop.stack.Stack`, for Python: a stack and its env file, with `open`, `save`, `only`, `to_yaml`, `to_hop`, `to_json` and the
+  rest. `hop.yaml` reads and writes a compose file, and `hop.moves` changes a stack as hopper-yard's board does. They
+  replace `model`, `translate`, `edits`, `checks` and `exchange`.
+- **On the board, a pipe can join hoppers in two shares.** The one that takes works in its output's share, and the rule about
+  shares says what that costs. A hopper's set-aside folder stays its own when it's fed by another.
+- What a compose file can say and a `.stack` can't is an error when something else is made of it, which says what
+  (a default made of another variable, a token's value written straight in).
+- A setting of a hopper's own can hold a variable in a `.hop`: `FONTS=${MOVIES}/fonts`.
+- `tests/by_hand/stacks.py` tries hop on a folder of your own compose files, and changes none of them.
 - The order hoppers are declared in never changes the stack. In a chain (`#a | #b | #c`), a hopper could set files
   aside in another folder than its feeder's, if they were declared in another order than they work in.
 - What hopper would refuse is an error at the hopper's line: a processor called `fil*ebot`, a setting it hasn't got, a
   number that isn't one, two steps with one name. It was written, and the hopper didn't start.
 - `${NAME}` in an argument is the variable, when the `.hop` declares `<NAME>`. It was text.
-- JSON made of a `.hop` no longer says which image and data folder hop would have written in a compose file: a `.hop`
-  doesn't say them.
 - **What's wrong with a stack is asked of its graph** (`hop.rules`), for a `.hop`, a `.json` and now a `.stack` too. The
   messages are the ones there were. A hopper with no input is no longer said to leave what it feeds without files.
 - **A pipeline can go from one share to another.** It was always a problem. Now it goes by the `--staging` of the
@@ -31,7 +44,7 @@
   another file.
 - A `$` in a folder's name is an error (`$$` is a dollar sign there, as in a compose file). compose would read a
   variable, so the hopper filled another folder, and nothing said so.
-- **Applying a `.hop` to a compose file (hopper-yard's hop tab) changes only what was edited.** It's compared with
+- **A `.hop` written into a compose file (as hopper-yard's hop tab does) changes only what was edited.** It's compared with
   what hop said of the file before, as git merges, so what hop has no words for stays. With nothing edited, no
   file changes. Before:
   - A `$` in an argument was doubled each time: `"$XDG_CACHE_HOME"` became `"$$XDG_CACHE_HOME"`, and the command
@@ -47,10 +60,7 @@
   named in a comment.
 - A processor's folder with a space in its path is one word to hopper.
 - A pipe that can't be made is cited at its own line, when the hopper has a `2|` too.
-- `$NAME`, and a default inside a default, are filled in when a compose file's shares are checked. A folder written
-  with one was said to be in no share.
-- The compiler is easier to read, and otherwise does the same: writing the file is a stage with a file of its own,
-  and the longest functions are several short ones.
+- `$NAME` is filled in when a compose file's shares are checked. A folder written with one was said to be in no share.
 
 ## 0.3.0
 

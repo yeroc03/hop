@@ -8,7 +8,7 @@ from pathlib import Path
 
 from helpers import stack_text
 
-from hop.variables import Unset, fill, fill_known, names, read_env, refer
+from hop.variables import Unset, fill, fill_known, names, read_env
 
 VALUES = {"A": "one", "EMPTY": "", "TOKEN": "hush"}
 
@@ -39,20 +39,6 @@ class FillKnownTests(unittest.TestCase):
                              ("${NONE:-${A}}", "/a"), ("$$A", "$A"), ("plain", "plain")):
             with self.subTest(text):
                 self.assertEqual(fill_known(text, {"A": "/a"}), filled)
-
-
-class ReferTests(unittest.TestCase):
-    """The same, but a variable with a value is only named: what fills it in may be a secret."""
-
-    def test_a_value_never_shows(self):
-        for text, expected in (
-                ("${TOKEN}", "${TOKEN}"), ("$TOKEN", "${TOKEN}"), ("${TOKEN:?set it}", "${TOKEN}"),
-                ("${TOKEN:-none}", "${TOKEN}"), ("gotify://host/${TOKEN}?p=1", "gotify://host/${TOKEN}?p=1"),
-                ("${NONE:-default}", "default"), ("${NONE:-}", ""), ("${NONE}", "${NONE}"),
-                ("${NONE:?set it}", "${NONE}"), ("${NONE:-x${TOKEN}}", "x${TOKEN}"), ("plain $$5", "plain $5")):
-            with self.subTest(text):
-                self.assertEqual(refer(text, VALUES), expected)
-                self.assertNotIn("hush", refer(text, VALUES))
 
 
 ENV_FILE = r"""# what compose makes of each kind of line, as compose says it (below)

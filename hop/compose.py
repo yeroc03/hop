@@ -12,6 +12,7 @@ image) and nothing about hoppers.
 from __future__ import annotations
 
 import re
+from functools import wraps
 
 from yaml_edit import Document
 
@@ -33,6 +34,17 @@ class ComposeError(Exception):
     """The file can't be read, or changed as asked. The message says why."""
 
 
+def changes(method):
+    """A method that changes the file: what was read of it before is forgotten."""
+    @wraps(method)
+    def changing(self, *given):
+        try:
+            return method(self, *given)
+        finally:
+            self._content = None
+    return changing
+
+
 class ComposeFile:
     """One compose file."""
 
@@ -41,21 +53,33 @@ class ComposeFile:
             self.document = Document.parse(text)
         except Exception as error:          # yaml_edit.ParseError, among others
             raise ComposeError(f"not YAML that compose could read: {error}") from None
+        self._content: dict | None = None   # as plain Python, until something is changed
 
     def text(self) -> str:
         """The file's text, with every change made so far."""
         return str(self.document)
 
     def content(self) -> dict:
-        """The whole file as plain Python, as compose reads it (<<: merges resolved)."""
-        content = self.document.to_python()
-        return content if isinstance(content, dict) else {}
+        """The whole file as plain Python, as compose reads it (<<: merges resolved). To look at, not to change."""
+        if self._content is None:
+            content = self.document.to_python()
+            self._content = content if isinstance(content, dict) else {}
+        return self._content
+
+    @changes
+    def set_top(self, key: str, value: dict) -> None:
+        """Set one of the file's own keys (x-...), at its end when it's new; an empty one goes."""
+        if value:
+            self.document[key] = value
+        elif key in self.document.keys():
+            self.document.pop(key)
 
     # -- the stack's name (compose's top-level name:) ----------------------------------
 
     def name(self) -> str | None:
         return self.content().get("name")
 
+    @changes
     def set_name(self, name: str) -> None:
         """Set the top-level name:, adding it as the file's first key if it isn't there."""
         if "name" in self.document.keys():
@@ -76,6 +100,7 @@ class ComposeFile:
     def image(self, service: str) -> str:
         return str(self.service(service).get("image") or "")
 
+    @changes
     def add_service(self, name: str, text: str) -> None:
         """Add a service, given as YAML text: its name, then its body indented under
         it, as it would sit at the top of a file of its own. The text keeps its
@@ -89,8 +114,14 @@ class ComposeFile:
         else:
             services.as_mapping()[name] = snippet.get(name)
 
+    @changes
     def remove_service(self, name: str) -> None:
         self._services().pop(name)
+
+    @changes
+    def set_key(self, service: str, key: str, value) -> None:
+        """Set one of a service's own keys (image, mem_limit), in place."""
+        self._service(service)[key] = value
 
     # -- a service's environment ---------------------------------------------------------
 
@@ -103,6 +134,7 @@ class ComposeFile:
             return dict(split_variable(str(item)) for item in written)
         return {str(key): as_text(value) for key, value in written.items()}
 
+    @changes
     def set_variable(self, service: str, name: str, value: str | None) -> None:
         """Set one variable in a service's environment, in the form the file
         already uses. None takes the variable out. Only its own text changes."""
@@ -141,6 +173,7 @@ class ComposeFile:
 
     # -- the env files a service reads (env_file:) ---------------------------------------
 
+    @changes
     def use_env_file(self, old: str | None, new: str) -> list[str]:
         """Every service that reads old (env_file:) reads new instead, in the
         form the file already uses (one name, or a list, whose other entries
@@ -194,18 +227,25 @@ class ComposeFile:
                 found.append((source, target))
         return found
 
-    def add_volume(self, service: str, volume: str) -> None:
-        """Add a volume in compose's short form, after the service's others."""
+    def volumes_as_written(self, service: str) -> list:
+        """A service's volumes, each as the file has it."""
+        return list(self.service(service).get("volumes") or [])
+
+    @changes
+    def add_volume(self, service: str, volume) -> None:
+        """Add a volume, after the service's others."""
         node = self._service(service).get("volumes")
         if node is None:
             self._service(service)["volumes"] = [volume]
         else:
             node.as_sequence().append(volume)
 
-    def set_volume(self, service: str, index: int, volume: str) -> None:
-        """Replace one of a service's volumes where it is, in compose's short form."""
+    @changes
+    def set_volume(self, service: str, index: int, volume) -> None:
+        """Replace one of a service's volumes where it is."""
         self._service(service).get("volumes").as_sequence().set(index, volume)
 
+    @changes
     def remove_volume(self, service: str, index: int) -> None:
         """Take one of a service's volumes out."""
         self._service(service).get("volumes").as_sequence().pop(index)

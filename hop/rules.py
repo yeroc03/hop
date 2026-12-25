@@ -4,9 +4,6 @@ Each rule is a small function from a graph to the Problems it finds, and ``check
 They're about the group: one watcher to a folder, no circles, no pipe that nothing fills, every pipeline
 in one share. That each hopper is one hopper would take is the .stack's reader's to say, and what
 only the machine knows (is the folder there? can the disk reflink?) is `hopper check`'s.
-
-They ask what checks.py asks of a compose file, in the same words. That one goes when a compose file
-is read into a .stack too.
 """
 from __future__ import annotations
 

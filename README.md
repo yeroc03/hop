@@ -28,7 +28,7 @@ $input > #split
 #split *.epub | #epubs > $output
 ```
 
-`hop books.hop -o books.yaml` turns that into the compose file that runs it, about 80 lines, and
+`hop books.hop books.yaml` turns that into the compose file that runs it, about 60 lines, and
 `hop books.hop -t mermaid` into this:
 
 ```mermaid
@@ -57,38 +57,39 @@ flowchart LR
 ## Using it
 
 ```
+hop movies.hop                      the stack, to the screen
 hop movies.hop movies.yaml          compile it: a compose file to deploy
 hop movies.yaml movies.hop          a compose file, as hop
-hop movies.hop movies.stack         the stack itself, its variables by their names
+hop movies.yaml movies.stack        the stack itself, its variables by their names
 hop movies.stack movies.json        resolved, with the env file's values
-hop movies.hop                      as JSON, to the screen
-hop movies.yaml -t mermaid          as a diagram, for a page of Markdown
-hop movies.stack movies.graph       its hoppers and folders, and every line between them
+hop movies.yaml -t mermaid          a diagram, to the screen, for a page of Markdown
+hop movies.hop movies.yaml --force  into the compose file that's there: only what's different
 ```
 
 | Form | File | Read | Written |
 |---|---|---|---|
+| `stack` | `.stack` | yes | yes |
 | `hop` | `.hop` | yes | yes |
 | `compose` | `.yaml` `.yml` | yes | yes |
 | `json` | `.json` | yes | yes |
-| `stack` | `.stack` | yes | yes |
 | `graph` | `.graph` | | yes |
 | `mermaid` | `.mmd` `.mermaid` | | yes |
 
-The file's name says which form it's in. `-f` and `-t` say it when the name doesn't, and `-` is
-standard input. `hop --help` has the rest. So far a `.stack` can't be made of a compose file, nor a compose file or
-a `.hop` of a `.stack` ([why](docs/formats.md#the-stack-in-the-middle)).
+A file's name says which form it's in. Every form is read into [a `.stack`](docs/formats.md#the-stack-in-the-middle) and
+written from one, so any that can be read can be written as any other. With one file, the stack goes to the screen, and
+`-t` says as what. A file of `-` is standard input: `ssh nas cat stacks/tv.yaml | hop - -t hop`. `hop --help` has the rest.
 
-- **It never writes over a file** unless you say `--force`. After the first compile the compose file
-  is usually the one you change.
+- **It never writes over a file** unless you say `--force`, and it never rewrites a compose file. With `--force` it sets
+  the values that differ, where they are. The comments, the layout and what's no part of a hopper stay.
 - **What's wrong is said at its line**, as a compiler does: `books.hop:19:9: error: #pdfs is never
   declared`. With an error nothing is written. A **problem** (two hoppers watching one folder, say) is a
   stack that can be written but shouldn't be run. A **warning** is something to know.
 - **It exits** with 0 when all is well, 1 when the stack was written but has problems, and 2 when nothing
   was written.
-- **`${NAMES}` are filled in** from the env files beside the file, as compose does it, or from
-  `--env-file`. A value that could be a secret is never written anywhere, only its name. A `.stack` keeps
-  every name, so it needs no env file.
+- **`${NAMES}` keep their names** everywhere but in a `.json`, which has the values from the env files beside the
+  stack, or from `--env-file`. One that could be a secret stays a name there too.
+- **The stack's web page** ([hopper-stack](https://github.com/yeroc03/hopper-stack)) goes into a compose file when you ask:
+  `--web-ui`, or `--web-port 8381` for a port of its own.
 
 hop converts. It doesn't deploy, commit or talk to Docker:
 [hopper-yard](https://github.com/yeroc03/hopper-yard) does, with hop inside it.
@@ -114,3 +115,13 @@ ln -s ~/.local/share/hop/bin/hop ~/.local/bin/hop
 hopper has to be the one in `external/hopper`. There's an unrelated package with that name on PyPI.
 
 From a clone, without installing it: `pip install yaml-edit==0.2.1 networkx`, then `python3 -m hop`.
+
+## Trying it on your own stacks
+
+`tests/by_hand/stacks.py` takes a folder of compose files and checks each one: that writing it back changes nothing, that
+one change is one value changed, and that it comes back the same through a `.stack` and a `.hop`. It changes no file and
+reads no env file.
+
+```
+uv run --no-project --python 3.13 --with . --with ./external/hopper python tests/by_hand/stacks.py ~/stacks
+```

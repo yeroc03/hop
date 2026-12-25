@@ -217,6 +217,7 @@ $in > #tv > $sorted 2| #anime > $sorted 2> $unsorted
   your own between them, say `+delete` yourself.
 - **Several hoppers can fill one folder.** Name it: `#a > $staged`, `#b > $staged`, `$staged > #c`.
 - **No two hoppers watch one folder.** To give files to two of them, split.
+- **A folder that no line uses** is kept with the stack, and does nothing. hopper-yard's board shows it, to be joined later.
 - **Several hoppers on one line**, for what they share: `#a, #b 2> $unsorted`.
 
 ## Sorting and splitting
@@ -271,13 +272,14 @@ A variable is for what differs from one place to another:
 Values are in the env file. **A secret is only ever there**: hoppers get everything in it, so a `.hop`
 needn't mention one.
 
-In an argument, a declared name is written as `${MOVIES}`: `@tool(--fonts ${MOVIES}/fonts)`. Any other `$`
-there is text, so a shell command keeps its own.
+In an argument, or in a setting of the hopper's own (`FONTS=${MOVIES}/fonts`), a declared name is written as `${MOVIES}`:
+`@tool(--fonts ${MOVIES}/fonts)`. Any other `$` there is text, so a shell command keeps its own.
 
 ## What you never write
 
 hop works these out: the folders between hoppers joined by `|` (`.hopperstack/<stack>/<hopper>` in the
-share), mounts, data folders, container names, and the stack's web page.
+share), mounts, data folders and container names. The stack's web page isn't part of the stack: ask for it when you
+compile (`hop tv.hop tv.yaml --web-ui`). hopper-yard always puts it in.
 
 ## When something's wrong
 

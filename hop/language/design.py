@@ -27,7 +27,7 @@ from hopper.spec.contract import ContractError
 from hopper.spec.design import Design
 
 from .. import blueprint
-from ..variables import as_typed, by_name
+from ..variables import Unsayable, as_typed, by_name
 from .facts import Facts, Plan, Rule
 from .mistakes import Mistake, error, error_at
 from .names import Folder, Names
@@ -36,7 +36,6 @@ from .names import Folder, Names
 @dataclass
 class Designed:
     design: Design
-    roots: dict[str, list[str]]     # for each hopper, the top folders its folders are in, its own first
     mistakes: list[Mistake]
 
 
@@ -55,19 +54,21 @@ class Designer:
         self.mistakes: list[Mistake] = []
 
     def run(self) -> Designed:
-        roots = {plan.name: self.roots(plan) for plan in self.plans.values()}
         items = tuple(self.item(plan) for plan in self.plans.values())
         found = Design(self.names.stack, items, self.variables, self.unattached())
         for plan, item in zip(self.plans.values(), items):
             self.check(plan, item)
-        return Designed(found, roots, self.mistakes)
+        return Designed(found, self.mistakes)
 
     def text(self, spelled: str) -> str:
         """A folder or an address, its variables by their names: the declared ones, and any that's in
         an address as it was typed."""
         for variable in self.names.variables.values():
             spelled = spelled.replace(variable.spelled, f"${{{variable.name}}}")
-        return by_name(spelled, self.variables)
+        try:
+            return by_name(spelled, self.variables)
+        except Unsayable as refused:
+            raise error(str(refused), None) from None
 
     def problem(self, message: str, line: int | None) -> None:
         self.mistakes.append(Mistake("problem", message, line))
@@ -122,11 +123,6 @@ class Designer:
         """Whether those are two shares, or could be: only two paths typed out in full can say they're one."""
         taken, put = (self.text(root) for root in (self.taken_from(plan), self.put_in(plan)))
         return taken != put and (folders.share(taken) is None or folders.share(taken) != folders.share(put))
-
-    def roots(self, plan: Plan) -> list[str]:
-        """The top folders a hopper's folders are in, its input's first."""
-        found = [self.taken_from(plan), *(folder.root for folder in folders_of(plan))]
-        return [self.text(root) for root in dict.fromkeys(found)]
 
     def pipe(self, plan: Plan, taker: str | None = None) -> str:
         """The folder between a hopper and one it feeds, or, for no one, the one that holds them all."""
