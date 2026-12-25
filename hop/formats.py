@@ -1,43 +1,45 @@
 """Formats: the forms a stack can be in, and going from one to another.
 
-    hop        .hop                 the language (language/)             read, written
-    compose    .yaml .yml           a compose file (translate)           read, written
-    json       .json                hopper's own form (exchange)         read, written
-    stack      .stack               the same, as it was designed         read, written
-    graph      .graph               its graph (hopper.spec.graph)        written
-    mermaid    .mmd .mermaid        the same as a diagram (drawing)      written
+    stack      .stack               the stack itself                       read, written
+    hop        .hop                 the language (language/)               read, written
+    compose    .yaml .yml           a compose file (yaml.py)               read, written
+    json       .json                resolved: nothing left to fill in      read, written
+    graph      .graph               its graph (hopper.spec.graph)          written
+    mermaid    .mmd .mermaid        the same as a diagram (drawing.py)     written
 
-The .stack is to be what every form is read into and written from (stack.Stack). So far that's a
-.hop's and a .json's way in, and the way out of a .json, a .graph and a diagram. A compose file and
-a .hop are still written from a compose file, which is what every form was made into before. What a
-form has no room for is said, as a note: nothing is left out quietly.
+Every form is read into a Stack, and written from one: none by way of another. What a form has no room for
+is said, as a note: nothing is left out quietly.
 """
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
+from typing import Callable
 
-from hopper.spec import design, graph
+from hopper.spec import design
 from hopper.spec import resolved as spec
+from hopper.spec.contract import ContractError
+from hopper.spec.design import Design
 
-from . import rules
-from .checks import check_stack
-from .compose import ComposeFile
-from .drawing import mermaid, of_compose
-from .env import KNOWN, Env
-from .exchange import ExchangeError, from_compose, to_compose
-from .language import Mistake, compile_hop, looks_like_hop
-from .language.checks import resolved_copy
-from .language.printer import print_hop
-from .stack import Stack, env_file_of
+from . import blueprint, yaml
+from .env import KNOWN
+from .language import HopError, Mistake, compile_hop, looks_like_hop
+from .language.printer import names_in, print_hop
+from .merge import merge
+from .stack import Stack, as_designed, env_files_in, env_files_of
 from .templates import DEFAULT_SETUP, Setup
-from .translate import read_stack
 
-HOP, COMPOSE, JSON, STACK, GRAPH, MERMAID = "hop", "compose", "json", "stack", "graph", "mermaid"
-FORMATS = {HOP: (".hop",), COMPOSE: (".yaml", ".yml"), JSON: (".json",), STACK: (".stack",), GRAPH: (".graph",),
+STACK, HOP, COMPOSE, JSON, GRAPH, MERMAID = "stack", "hop", "compose", "json", "graph", "mermaid"
+FORMATS = {STACK: (".stack",), HOP: (".hop",), COMPOSE: (".yaml", ".yml"), JSON: (".json",), GRAPH: (".graph",),
            MERMAID: (".mmd", ".mermaid")}
-READ = (HOP, COMPOSE, JSON, STACK)
+HOLDS_LESS = (HOP, JSON)                # written over a file, only what was changed in them is
+ONLY_WRITTEN = {GRAPH: "a .graph is only written: it's made from a .stack, which says the same in fewer words",
+                MERMAID: "a diagram is only written: it's made from a .stack"}
+
+
+class FormatError(Exception):
+    """The stack can't be read from this, or said in the other form. The message says why."""
 
 
 def format_of(name: str | Path) -> str | None:
@@ -53,53 +55,55 @@ def looks_like(text: str) -> str:
         return HOP
     if not text.lstrip().startswith("{"):
         return COMPOSE
+    if is_graph(text):
+        return GRAPH
     return STACK if any(f'"{key}"' in text for key in spec.DESIGNED) else JSON
 
 
+# -- reading -------------------------------------------------------------------------------------------
+
 @dataclass
 class Read:
-    """A stack that has been read, whatever it was in."""
-    file: str                           # what it was read from, by name
-    env: Env
-    compose: str | None = None          # as a compose file
-    stack: Stack | None = None          # as a .stack
+    """A stack that has been read, and what's to be said of it."""
+    stack: Stack
+    form: str
+    text: str
     said: list[Mistake] = field(default_factory=list)       # problems, warnings, notes
-    json: spec.Resolved | None = None      # as it was, when it came as JSON
+    looked: bool = False            # whether there was a place to look for its env files
 
     @property
     def has_problems(self) -> bool:
-        return any(mistake.level == "problem" for mistake in self.said)
+        return any(mistake.level in ("error", "problem") for mistake in self.said)
 
 
-def read(text: str, form: str, file: str, folder: Path | None = None, env_file: Path | None = None,
-         setup: Setup = DEFAULT_SETUP, needs_values: bool = True) -> Read:
-    """A stack from a text in one of the READ forms. folder is where its env files are looked for;
-    env_file is one to read instead of them. setup is for what a new compose file has that the
-    text doesn't say. needs_values is whether it's to be written with its variables' values.
-    Raises HopError, ComposeError, ContractError or ExchangeError."""
-    if form == MERMAID:
-        raise ExchangeError("a diagram is only written: it's made from a .stack")
-    if form == GRAPH or form in (STACK, JSON) and is_graph(text):
-        raise ExchangeError("a .graph is only written: it's made from a .stack, which says the same in fewer words")
-    if form == STACK:
-        stack = Stack.read(text, folder, env_file)
-        return Read(file, stack.env, stack=stack, said=wrong_with(stack))
+def read(text: str, file: str = "", folder: Path | None = None, env_file: Path | None = None,
+         find_processor: Callable[[str], str | None] | None = None) -> Read:
+    """A stack from a text, in the form its file's name says or else that it looks like. folder is where its env
+    files are; env_file is one to read instead of them. Raises HopError, ComposeError, ContractError or FormatError."""
+    form, looked = format_of(file) or looks_like(text), folder is not None or env_file is not None
+    if form in (STACK, JSON) and is_graph(text):
+        form = GRAPH
+    if form in ONLY_WRITTEN:
+        raise FormatError(ONLY_WRITTEN[form])
     if form == HOP:
-        compiled = compile_hop(text, file, folder, setup=setup, env_file=env_file, needs_values=needs_values)
-        env = _env(compiled.text, folder, env_file)
-        return Read(file, env, compiled.text, Stack(compiled.design, env), list(compiled.mistakes))
-    if form == JSON:
-        found = spec.read(text)
-        compose = to_compose(found, setup)
-        stack = Stack(design.read(text), _env(compose, folder, env_file))
-        return Read(file, stack.env, compose, stack, wrong_with(stack), found)
-    env = _env(text, folder, env_file)
-    problems = check_stack(resolved_copy(read_stack(text, file), env.all()))
-    return Read(file, env, text, said=[Mistake("problem", problem.message) for problem in problems])
+        compiled = compile_hop(text, find_processor)
+        stack = Stack.of(compiled.design, folder, env_file)
+        return Read(stack, form, text, compiled.wrong(stack.env.all()), looked)
+    said, mounts = [], []
+    if form == COMPOSE:
+        found = yaml.read(text)
+        stack, said = Stack.of(found.design, folder, env_file), found.said
+        mounts = yaml.mount_problems(found, stack.env.all())
+    else:
+        designed = design.read(text) if form == STACK else as_designed(design_in_json(text))
+        stack = Stack.of(designed, folder, env_file)
+    said += [Mistake(problem.level, problem.message) for problem in [*mounts, *stack.problems()]]
+    return Read(stack, form, text, said, looked)
 
 
-def wrong_with(stack: Stack) -> list[Mistake]:
-    return [Mistake(problem.level, problem.message) for problem in rules.check(stack.design, stack.env.all())]
+def design_in_json(text: str) -> Design:
+    spec.read(text)                     # raises for a .stack, by name
+    return design.read(text)
 
 
 def is_graph(text: str) -> bool:
@@ -110,61 +114,98 @@ def is_graph(text: str) -> bool:
     return isinstance(content, dict) and "graph" in content
 
 
-def _env(compose: str, folder: Path | None, env_file: Path | None) -> Env:
-    if env_file is not None:
-        return Env.of_file(env_file)
-    if folder is None:
-        return Env()
-    file = ComposeFile(compose)
-    return Env.beside(folder, [name for service in file.service_names() for name in file.env_files(service)])
+# -- writing -------------------------------------------------------------------------------------------
 
-
-def write(found: Read, form: str) -> tuple[str, list[str]]:
-    """The stack in a form, and what that form has no room for, in words."""
-    if form == STACK:
-        if found.stack is None:
-            raise ExchangeError("a .stack can't be made of a compose file yet, only of a .hop or a .json")
-        return found.stack.to_stack(), []
-    if form == JSON and found.json is None and found.stack is not None:
-        return found.stack.to_json(), _left_out_of_json(found.stack)
-    if form == MERMAID:
-        return mermaid(_graph_of(found) if found.stack else of_compose(read_stack(found.compose, found.file), found.env.all())), []
-    if form == GRAPH:
-        return graph.write(_graph_of(found)), []
-    if found.compose is None:
-        raise ExchangeError("a .stack can't be made into a compose file or a .hop yet, only into a .json, a .graph "
-                            "or a diagram")
+def write(found: Read, form: str, onto: str | None = None, setup: Setup = DEFAULT_SETUP, web_ui: bool = False,
+          made_from: str = "") -> tuple[str, list[Mistake]]:
+    """The stack in a form, and what there is to say of that. onto is the text of the file that's there: a compose
+    file is written into, and a .hop's names are kept. Raises FormatError, ContractError or ComposeError."""
+    refused = [mistake.message for mistake in found.said if mistake.level == "error"]
+    if refused and form in (STACK, HOP, JSON, GRAPH):
+        raise FormatError(refused[0] + (f" (and {len(refused) - 1} more)" if refused[1:] else ""))
+    stack = found.stack
     if form == COMPOSE:
-        return found.compose, []
+        if found.form == COMPOSE and onto is None and not web_ui:
+            return found.text, []
+        said = to_be_deployed(stack) if found.looked else []
+        if onto is not None:
+            stack, more = changed_in(stack, found.form, onto)
+            said += more
+        return stack.to_yaml(onto=onto, setup=setup, web_ui=web_ui, made_from=made_from), said
+    if form == HOP:
+        return hop_onto(stack, onto, made_from), left_to_the_env_file(stack)
     if form == JSON:
-        stack, notes = (found.json, []) if found.json else from_compose(ComposeFile(found.compose), found.env)
-        return spec.write(stack), notes
-    compose = ComposeFile(found.compose)
-    files = [name for service in compose.service_names() for name in compose.env_files(service)]
-    return print_hop(read_stack(found.compose, found.file), found.file, compose, files[0] if files else None), \
-        _left_to_the_env_file(compose, found.env)
+        return stack.to_json(), left_out_of_json(stack)
+    return {STACK: stack.to_stack, GRAPH: stack.to_graph, MERMAID: stack.to_mermaid}[form](), []
 
 
-def _graph_of(found: Read) -> graph.Graph:
-    """The stack's graph. A compose file's is its JSON's, until one is read into a .stack."""
-    designed = found.stack.design if found.stack else \
-        design.read(spec.write(from_compose(ComposeFile(found.compose or ""), found.env)[0]))
-    return graph.to_graph(designed, found.env.all())
+def changed_in(stack: Stack, form: str, text: str) -> tuple[Stack, list[Mistake]]:
+    """The stack in a compose file with what was changed in this form of it. A .stack has a place for all of it."""
+    if form not in HOLDS_LESS:
+        return stack, []
+    there = replace(stack, design=yaml.read(text).design)
+    was = as_a_hop_says(there.design) if form == HOP else as_a_json_says(there)
+    merged, said = merge(there.design, was, stack.design, stack.env.all())
+    return replace(stack, design=merged), said
 
 
-def _left_out_of_json(stack: Stack) -> list[str]:
+def as_a_hop_says(stack: Design) -> Design:
+    """A stack as its .hop has it: printed, and compiled. One whose .hop doesn't compile is taken as it is."""
+    try:
+        return compile_hop(print_hop(stack)).design
+    except HopError:
+        return stack
+
+
+def as_a_json_says(stack: Stack) -> Design:
+    try:
+        return as_designed(design.read(stack.to_json()))
+    except ContractError:
+        return stack.design
+
+
+def hop_onto(stack: Stack, text: str | None, made_from: str) -> str:
+    """The stack as a .hop: the one that's there when it says that already, else a new one with its names."""
+    if text is None:
+        return stack.to_hop(file=made_from or None)
+    try:
+        there = compile_hop(text).design
+    except HopError:
+        return stack.to_hop(file=made_from or None)
+    if design.write(there) == design.write(as_a_hop_says(stack.design)):
+        return text
+    return stack.to_hop(file=made_from or None, names=names_in(text))
+
+
+# -- what there is to say ------------------------------------------------------------------------------
+
+def to_be_deployed(stack: Stack) -> list[Mistake]:
+    """What a compose file needs from its env files, and they don't give."""
+    files = env_files_in(stack.design)
+    gone = [file for file in files if stack.env.instead is None and file not in stack.env.files]
+    said = [Mistake("warning", f"{file} isn't there yet: the hoppers read PUID and PGID from it, and compose needs it before deploying")
+            for file in gone]
+    organizations = (blueprint.PROCESSORS, blueprint.POSTPROCESSORS)
+    return said + [Mistake("warning", f"{name} has no value: {files[0]} has to give it one before deploying"
+                                      + (", the address of the organization they're in" if name in organizations else ""))
+                   for name in stack.missing()]
+
+
+def left_out_of_json(stack: Stack) -> list[Mistake]:
     """What the env files give the hoppers and nothing in the stack says: a processor's or a step's,
     or something of the file's own. Names, never values."""
-    files = list(dict.fromkeys(env_file_of(hopper.get("docker", {})) for hopper in stack.design.hoppers))
-    said = stack.to_stack()
-    names = [name for name in stack.env.gives(files)
-             if name not in KNOWN and not name.startswith("HOPPER_") and f'"{name}"' not in said and f"${{{name}}}" not in said]
-    return [f"the JSON leaves {', '.join(names)} to {', '.join(files)}"] if names else []
+    said, found = stack.to_stack(), {}
+    for hopper in stack.design.hoppers:
+        files = env_files_of(hopper.get("docker", {}))
+        for name in stack.env.gives(files):
+            if name not in KNOWN and not name.startswith("HOPPER_") and f'"{name}"' not in said and f"${{{name}}}" not in said:
+                found.setdefault(files[0], {})[name] = None
+    return [Mistake("note", f"the JSON leaves {', '.join(more)} to {file}") for file, more in found.items()]
 
 
-def _left_to_the_env_file(compose: ComposeFile, env: Env) -> list[str]:
-    """What hopper reads from a stack's env file (PUID, TZ, APPRISE_URLS ...) and this one's
-    services say themselves: a .hop leaves it to the env file."""
-    names = {name: None for service in compose.service_names() for name in compose.environment(service)
-             if name in KNOWN and name not in env.gives(compose.env_files(service))}
-    return [f"{', '.join(names)}: a .hop leaves these to the stack's env file, so put them there"] if names else []
+def left_to_the_env_file(stack: Stack) -> list[Mistake]:
+    """What hopper reads from a stack's env file (PUID, TZ, APPRISE_URLS ...) and the hoppers here
+    say themselves: a .hop leaves it to the env file."""
+    names = {name: None for hopper in stack.design.hoppers for name in hopper.get("environment", {})
+             if name in KNOWN and name not in stack.env.gives(env_files_of(hopper.get("docker", {})))}
+    return [Mistake("note", f"{', '.join(names)}: a .hop leaves these to the stack's env file, so put them there")] if names else []

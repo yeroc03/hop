@@ -1,8 +1,8 @@
 """hop: a stack of hoppers, read from one form and written as another.
 
-A stack's compose file is read into Hoppers and the Folders between them
-(``translate``, ``model``), checked (``checks``), changed (``edits``) and written
-back in place. ``hop.language`` is the .hop language: its compiler, and its printer.
+Every form is read into a .stack (``hopper.spec.design``) and written from one: ``yaml`` for a compose file,
+``language`` for a .hop, ``formats`` for all of them. ``stack`` is one in hand, with its env files; ``rules`` says what's
+wrong with it, ``moves`` changes it as hopper-yard's board does, and ``merge`` takes a change made in one form to another.
 
 What a hopper is comes from hopper itself (``hopper.spec``): the submodule
 external/hopper, installed beside this. Run from a clone without installing it, it's
@@ -12,7 +12,7 @@ import importlib.util
 import sys
 from pathlib import Path
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 
 if importlib.util.find_spec("hopper") is None:      # a clone, not installed: the submodule
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "external" / "hopper"))

@@ -121,6 +121,7 @@ class Names:
     processors: dict[str, Processor]
     hoppers: dict[str, Hopper]      # in the order they're declared
     default_preprocessor: dict[str, str] | None = None      # default ^patient: its settings
+    steps: dict[str, list[str]] = field(default_factory=dict)   # each declared one, in words
 
 
 def no_dollar(text: str, token: Token) -> None:
@@ -178,7 +179,7 @@ class Resolver:
         if self.errors:
             raise HopError(self.errors)
         return Names(stack.text, self.program.env.text if self.program.env else None,
-                     self.variables, self.folders, self.processors, hoppers, default_settings)
+                     self.variables, self.folders, self.processors, hoppers, default_settings, self.steps)
 
     def collect(self, declaration: Declaration) -> None:
         token = declaration.name
@@ -388,7 +389,7 @@ class Resolver:
 
     def hopper(self, declaration: Declaration) -> Hopper:
         name = declaration.name
-        problem = blueprint.name_problem(name.text)
+        problem = contract.name_problem(name.text)
         if problem:
             raise error_at(problem.replace(repr(name.text), name.raw), name)
         parts: Assembly = declaration.value

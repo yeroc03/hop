@@ -10,14 +10,9 @@ from __future__ import annotations
 
 import re
 from pathlib import PurePosixPath
-from typing import Mapping
 
-from hopper.spec import contract, folders, graph
-from hopper.spec.design import Design
+from hopper.spec import folders, graph
 from hopper.spec.graph import UNPROCESSED, Graph
-
-from .language.checks import resolved_copy
-from .model import Hopper, Stack
 
 # What would end a label or be read as something else in it: quotes, HTML, Mermaid's own #42; and,
 # at the start, what Markdown takes for a list ("* and more").
@@ -56,24 +51,3 @@ def _short(paths: list[str]) -> dict[str, str]:
     """What to call each folder: movies/_download, or all of its path when two end alike."""
     names = {path: "/".join(PurePosixPath(path).parts[-2:]).replace("//", "/") for path in paths}
     return {path: name if list(names.values()).count(name) == 1 else path for path, name in names.items()}
-
-
-# -- until a compose file is read into a .stack ------------------------------------------------------
-
-def of_compose(stack: Stack, values: Mapping[str, str]) -> Graph:
-    """The graph of a compose file's stack, good enough to draw: each hopper's folders and what it runs.
-    values fill in its folders; one that has none stays as it's written."""
-    stack = resolved_copy(stack, dict(values))
-    return graph.to_graph(Design(stack.name or "", tuple(map(_item, stack.hoppers))))
-
-
-def _item(hopper: Hopper) -> dict:
-    command = hopper.command
-    if command is None:                                     # hopper would refuse it: drawn by its first word
-        runs = {"kind": contract.PATH, "location": (hopper.process or "?").split()[0]}
-    else:
-        kind = command.source.kind
-        runs = {"kind": kind, "name" if kind == contract.STANDARD else "location": str(command.source),
-                "arguments": list(command.arguments)}
-    places = {"input": hopper.input_folder, "output": hopper.output_folder, "unprocessed": hopper.unprocessed_folder}
-    return {"name": hopper.label, "process": runs, **{key: str(path) for key, path in places.items() if path}}

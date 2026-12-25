@@ -1,10 +1,8 @@
-"""What hop writes when it makes something new: a new stack's file, and
-a new hopper's service.
+"""What a compose file gets when something in it is new: the file itself, a hopper's service, the stack's web UI.
 
-Both start as text in the layout of the owner's stacks (lists indented under
-their key), so a new service looks like the ones written by hand beside it.
-Values that might need quoting (paths, commands) are then set through
-compose.py, which quotes them as YAML needs.
+Each is text in the layout of the owner's stacks (lists indented under their key), so a new service looks like the
+ones written by hand beside it. A hopper's settings and shares are put in through compose.py, which quotes them as YAML
+needs.
 """
 from __future__ import annotations
 
@@ -12,8 +10,7 @@ import json
 from dataclasses import dataclass, replace
 
 from . import blueprint
-from .compose import ComposeFile
-from .model import Hopper
+from .compose import ComposeFile, image_name
 
 
 @dataclass(frozen=True)
@@ -69,27 +66,31 @@ def data_folder(setup: Setup, stack_name: str, hopper_name: str) -> str:
     return f"{setup.hoppers_folder}/{stack_name}/{hopper_name}/data"
 
 
-def new_stack_text(name: str, setup: Setup = DEFAULT_SETUP) -> str:
-    """A new stack's compose file: its name, and the group's web UI."""
+def new_file(name: str, made_from: str = "") -> str:
+    """A new stack's compose file, with nothing in it yet."""
+    says = f"# written by hop from {made_from}: from here on, this file is the stack\n" if made_from else ""
+    return f"{says}name: {name}\n\nservices:\n"
+
+
+def web_ui(name: str, setup: Setup = DEFAULT_SETUP) -> str:
+    """The service of a stack's web UI, hopper-stack. It's a view of the stack and no part of it: the stack works
+    without."""
     folder = f"{setup.hoppers_folder}/{name}"
     return f"""\
-name: {name}
-
-services:
-  web-ui:
-    image: {setup.web_image}
-    container_name: hopper-{name}-web-ui
-    restart: unless-stopped        # no init: it handles docker stop itself
-    command: ["--root", {json.dumps(folder)}]
-    env_file: {setup.env_file}            # it only reads PUID, PGID and TZ
-    ports: ["{setup.web_port}:8380"]
-    volumes:
-      - {folder}:{folder}      # finds <hopper>/data/hopper.db inside
-    read_only: true
-    tmpfs: [/tmp]
-    cap_drop: [ALL]
-    cap_add: [SETUID, SETGID]      # to become PUID:PGID, then never again
-    security_opt: ["no-new-privileges:true"]
+web-ui:
+  image: {setup.web_image}
+  container_name: hopper-{name}-web-ui
+  restart: unless-stopped        # no init: it handles docker stop itself
+  command: ["--root", {json.dumps(folder)}]
+  env_file: {setup.env_file}            # it only reads PUID, PGID and TZ
+  ports: ["{setup.web_port}:8380"]
+  volumes:
+    - {folder}:{folder}      # finds <hopper>/data/hopper.db inside
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  cap_add: [SETUID, SETGID]      # to become PUID:PGID, then never again
+  security_opt: ["no-new-privileges:true"]
 """
 
 
@@ -108,26 +109,30 @@ HOPPER_SERVICE = """\
     - {socket}:{socket}
 """
 
-# The order a new hopper's settings are written in, after HOPPER_NAME.
-SETTING_ORDER = (blueprint.INPUT, blueprint.OUTPUT, blueprint.UNPROCESSED, blueprint.WORKSPACE,
-                 blueprint.PROCESS, blueprint.POSTPROCESS)
+
+def hopper(service: str, name: str, stack: str, setup: Setup = DEFAULT_SETUP) -> str:
+    """A new hopper's service, but for its settings and its shares. Every hopper gets the Docker socket, as the
+    owner's hoppers have now (hopper removes the tool containers it labelled through it). Its container is named
+    hopper-<stack>-<name>, the stack a namespace (decided 2026-12-08, for looks: nothing finds a container by its name)."""
+    made = HOPPER_SERVICE.format(service=service, name=name, stack=stack, image=setup.image, env_file=setup.env_file,
+                                 socket=blueprint.DOCKER_SOCKET)
+    return made + f"    - {data_folder(setup, stack, name)}:{blueprint.DATA_DIR}\n"
 
 
-def add_hopper_service(compose: ComposeFile, hopper: Hopper, setup: Setup = DEFAULT_SETUP) -> None:
-    """Add a new hopper's service to a compose file: the service around it
-    (image, restart, the env file), its settings, and its mounts. Every hopper
-    gets the Docker socket, as the owner's hoppers have now (hopper removes the
-    tool containers it labelled through it). Its container is named
-    hopper-<stack>-<name>, the stack a namespace (decided 2026-12-08, for looks:
-    nothing finds a container by its name)."""
-    service = hopper.service or hopper.name
-    compose.add_service(service, HOPPER_SERVICE.format(
-        service=service, name=hopper.name, stack=compose.name(), image=setup.image, env_file=setup.env_file,
-        socket=blueprint.DOCKER_SOCKET))
-    settings = hopper.settings()
-    for setting in SETTING_ORDER:
-        if settings[setting] is not None:
-            compose.set_variable(service, setting, settings[setting])
-    for mount in hopper.mounts:
-        if mount.target != blueprint.DOCKER_SOCKET:
-            compose.add_volume(service, f"{mount.source}:{mount.target}")
+def usual(stack: str, name: str) -> dict[str, object]:
+    """What hop writes in a hopper's service by itself, so that a .stack needn't say it."""
+    return {"container_name": f"hopper-{stack}-{name}", "restart": "unless-stopped", "init": True, "stop_grace_period": "30s"}
+
+
+def free_service(name: str, taken: list[str]) -> str:
+    """A service for a hopper: its name, unless something else in the file is called that."""
+    return name if name not in taken else next(f"{name}-{number}" for number in range(2, 1000) if f"{name}-{number}" not in taken)
+
+
+def with_images(setup: Setup, said: dict[str, str]) -> Setup:
+    """The setup with what a hopper's item says instead. The web UI's image is then from the registry its image is
+    from. Its tag is its own: hopper-stack is versioned apart from hopper."""
+    where, slash, last = said.get("image", "").rpartition("/")
+    if image_name(last) == blueprint.HOPPER_IMAGE:
+        said = {**said, "web_image": where + slash + setup.web_image.rpartition("/")[2]}
+    return replace(setup, **said)

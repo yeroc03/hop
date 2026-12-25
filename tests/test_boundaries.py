@@ -42,7 +42,7 @@ class HopTests(unittest.TestCase):
     def test_the_compiler_doesn_t_know_of_compose_files(self):
         """The stages up to the .stack: nothing of how a compose file is laid out, read or written."""
         for name, files in imports("hop").items():
-            if name.split(".")[1:2] and name.split(".")[1] in ("translate", "templates", "model", "edits", "exchange"):
+            if name.split(".")[1:2] and name.split(".")[1] in ("yaml", "templates", "mounts", "merge", "moves", "formats"):
                 for stage in ("tokens", "parse", "names", "facts", "preprocessor", "design"):
                     self.assertNotIn(f"hop/language/{stage}.py", files, name)
 

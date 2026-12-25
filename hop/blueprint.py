@@ -1,35 +1,17 @@
-"""hopper's rules, as reading and writing compose files needs them, in one place.
+"""The names hop goes by: hopper's, taken from its spec, and those around it (its images, the variables a stack's
+containers read, the organizations its processors come from).
 
-What a hopper is comes from hopper itself, ``hopper.spec`` (the submodule in
-external/hopper): the settings that give a hopper its shape, how the process
-and postprocess settings split into commands, what each setting can be, where
-a hopper's folders are, move's rules. This module is where hop meets
-it: settings as compose writes them, which may hold a variable compose hasn't
-filled in yet, and how a value is written there.
+What a hopper is comes from hopper itself, ``hopper.spec`` (the submodule in external/hopper).
 """
 from __future__ import annotations
 
 import re
-from typing import Mapping
 
-from hopper.spec import contract, folders, move, settings
+from hopper.spec import contract, move, settings
 from hopper.spec import rules as hopper_rules
-from hopper.spec.contract import ContractError
 
-# The settings hop reads and writes: the seven that give a hopper its
-# shape (the contract's), the workspace among them, which hop sets for
-# a hopper fed from a chain folder.
-NAME = contract.NAME
-INPUT = contract.INPUT
-OUTPUT = contract.OUTPUT
-UNPROCESSED = contract.UNPROCESSED
-WORKSPACE = contract.WORKSPACE
-PROCESS = contract.PROCESS
-POSTPROCESS = contract.POSTPROCESS
+# The seven settings that give a hopper its shape. The others tune it.
 SETTINGS = contract.SHAPE
-
-# hopper's own folder in each share: <share>/.hopper/<name> is a hopper's workspace.
-WORKSPACE_FOLDER = folders.WORKSPACE_FOLDER
 
 # Where hopper looks inside its container.
 DATA_DIR = "/data"
@@ -91,8 +73,6 @@ NOTIFY_STEP = "notify"
 DELETE_STEP = "delete"          # removes the job's originals from the input folder, once placed
 
 # hopper's move (also copy, cp, mv and rename): its rules, the files then where they go.
-ALL = contract.ALL
-NONE = contract.NONE
 Rule, move_rules, write_move = move.Rule, move.rules, move.write
 is_template, chosen_branches, named_branches = move.is_template, move.chosen_branches, move.branches
 DEFAULT_TEMPLATE = move.DEFAULT_TEMPLATE    # where move puts a file no destination names
@@ -100,120 +80,6 @@ parse_rules, RuleError = hopper_rules.parse, hopper_rules.RuleError       # the 
 CLASH_STEP = "clash"            # places a clash under another name, by rules like move's
 
 
-def fill_in_defaults(given: Mapping[str, str | None]) -> dict[str, str]:
-    """The HOPPER_ settings a hopper actually runs with, from the ones compose gives it.
-
-    A blank or missing setting gets hopper's default, and a relative folder is
-    placed where hopper puts it, beside the input folder. Folders come back as
-    absolute paths when the input is known (hopper.spec.folders).
-    """
-    filled = {key: value for key, value in given.items() if value is not None and value.strip()}
-    filled.setdefault(OUTPUT, folders.OUTPUT)
-    filled.setdefault(UNPROCESSED, folders.UNPROCESSED)
-    filled.setdefault(WORKSPACE, folders.default_workspace(filled.get(NAME, "")))
-    filled.setdefault(PROCESS, contract.MOVE)
-    if INPUT in filled:
-        for key in (OUTPUT, UNPROCESSED, WORKSPACE):
-            filled[key] = folders.beside(filled[INPUT], filled[key])
-    return filled
-
-
-def is_absolute(path: str) -> bool:
-    """An absolute path, counting one that starts with a compose variable
-    (${MOVIES}/sorted): compose fills it in before hopper sees it."""
-    return folders.is_absolute(path)
-
-
-def read_process(text: str) -> contract.Command:
-    """HOPPER_PROCESS as hopper reads it (raises ContractError when hopper wouldn't)."""
-    return through_compose(text, lambda filled: (contract.read_process(filled),))[0]
-
-
-def read_postprocess(text: str | None) -> tuple[contract.Command, ...]:
-    """HOPPER_POSTPROCESS as hopper reads it: unset or none is no steps (raises
-    ContractError when hopper wouldn't read it)."""
-    return through_compose(text or "", contract.read_postprocess)
-
-
-# Compose fills in its variables before hopper sees a setting, so a source in the file
-# can start with one (${PROCESSORS}/filebot.git): read as what it stands for,
-# an address when what follows is a repository's (.git), else a path, and then
-# written back as it was.
-COMPOSE_VARIABLE = re.compile(r"\$\{[^}]*\}|\$[A-Za-z_][A-Za-z0-9_]*")
-
-
-def through_compose(text: str, read) -> tuple[contract.Command, ...]:
-    found: list[tuple[str, str]] = []
-
-    def stand_in(match: re.Match) -> str:
-        if match.group(0).startswith("$$"):
-            return match.group(0)
-        starts_word = match.start() == 0 or text[match.start() - 1] in " \t\n;'\""
-        rest = re.match(r"[^\s;]*", text[match.end():]).group(0)
-        if not starts_word:
-            mark = f"composevar{len(found)}"
-        elif ".git" in rest:
-            mark = f"https://composevar{len(found)}"
-        else:
-            mark = f"/composevar{len(found)}"
-        found.append((mark, match.group(0)))
-        return mark
-
-    filled = COMPOSE_VARIABLE.sub(stand_in, text)
-    if not found:
-        return read(text)
-
-    def back(value: str | None) -> str | None:
-        for mark, variable in sorted(found, key=lambda pair: -len(pair[0])):
-            value = value.replace(mark, variable) if value is not None else None
-        return value
-
-    return tuple(contract.Command(contract.Source(c.source.kind, back(c.source.where), back(c.source.ref)),
-                                  tuple(back(a) for a in c.arguments), c.written)
-                 for c in read(filled))
-
-
-def same_meaning(setting: str, old: str | None, new: str | None) -> bool:
-    """Whether hopper would read two values of a setting the same way.
-
-    Blank and unset are the same. The process and postprocess settings are
-    compared command by command, so '"{ny} {vf}"' and "'{ny} {vf}'" are the
-    same argument; everything else must match exactly.
-    """
-    old = old if old is not None and old.strip() else None
-    new = new if new is not None and new.strip() else None
-    if old is None or new is None:
-        return old is new
-    try:
-        if setting == PROCESS:
-            return read_process(old) == read_process(new)
-        if setting == POSTPROCESS:
-            return read_postprocess(old) == read_postprocess(new)
-    except ContractError:
-        pass                    # a value hopper can't read is only the same as itself
-    return old == new
-
-
-def name_problem(name: str | None) -> str | None:
-    """What's wrong with a hopper's name, or None if hopper accepts it."""
-    return contract.name_problem(name)
-
-
 def quote(token: str) -> str:
     """A word as hopper's settings split it, quoted only when it has to be."""
     return '""' if token == "" else contract.quote(token)
-
-
-def with_step(postprocess: str | None, step: str) -> str:
-    """HOPPER_POSTPROCESS with one more step at the end, as hopper reads it: unset or
-    none (no steps) is replaced, several steps are written one a line."""
-    text = (postprocess or "").strip()
-    try:
-        steps = contract.split_commands(text)
-    except ContractError:
-        steps = None
-    if not text or steps == [[NONE]]:
-        return step
-    if steps and len(steps) > 1:            # several: one a line, as the owner writes them
-        return "\n".join([" ".join(quote(word) for word in words) + ";" for words in steps] + [step])
-    return f"{text.rstrip(';').rstrip()}; {step}"

@@ -2,20 +2,26 @@
 import re
 import unittest
 
-from helpers import STACKS, stack_text
+from helpers import HOP, STACKS, stack_files, stack_text
 
-from hop.drawing import mermaid, of_compose, quoted
-from hop.language import design_hop
-from hop.translate import read_stack
+from hop import yaml
+from hop.drawing import mermaid, quoted
+from hop.language import compile_hop
 from hopper.spec.design import Design
 from hopper.spec.graph import to_graph
+
+
+def drawn(file: str, values: dict[str, str]) -> str:
+    """A compose file as a diagram."""
+    return mermaid(to_graph(yaml.read(file).design, values))
+
 
 VALUES = {"PROCESSORS": "https://a.b/p", "POSTPROCESSORS": "https://a.b/q", "INBOX": "/volume2/inbox"}
 
 
 class MermaidTests(unittest.TestCase):
     def lines(self, name):
-        return mermaid(of_compose(read_stack(stack_text(name)), VALUES)).splitlines()
+        return drawn(stack_text(name), VALUES).splitlines()
 
     def test_a_chain(self):
         lines = self.lines("made/chain.yaml")
@@ -48,24 +54,24 @@ class MermaidTests(unittest.TestCase):
     def test_two_folders_that_end_alike_are_told_apart(self):
         text = "\n".join(["stack s", "$a = /srv/one/x", "$b = /srv/two/x", "$ai = $a(in)", "$bi = $b(in)",
                           "#p = (@move)", "#q = (@move)", "$ai > #p", "$bi > #q"])
-        lines = mermaid(to_graph(design_hop(text).design)).splitlines()
+        lines = mermaid(to_graph(compile_hop(text).design)).splitlines()
         self.assertTrue(any("/srv/one/x/in" in line for line in lines) and
                         any("/srv/two/x/in" in line for line in lines), lines)
 
     def test_the_same_drawing_from_a_hop_and_from_its_compose_file(self):
-        def drawn(text):            # what's joined to what, whatever each is called in the diagram
+        def joined(text):           # what's joined to what, whatever each is called in the diagram
             names = dict(re.findall(r"^  (\w+)[\[(\\]+(.*?)[\])/]+$", text, re.MULTILINE))
             return sorted((names[a], line, names[b]) for a, line, b in re.findall(r"^  (\w+) (-.*->) (\w+)$", text, re.MULTILINE))
-        for path in sorted((STACKS / "hop").glob("*.hop")):
+        for path in sorted(HOP.glob("*.hop")):
             with self.subTest(path.name):
-                self.assertEqual(drawn(mermaid(to_graph(design_hop(path.read_text()).design, VALUES))),
-                                 drawn(mermaid(of_compose(read_stack(path.with_suffix(".yaml").read_text()), VALUES))))
+                self.assertEqual(joined(mermaid(to_graph(compile_hop(path.read_text()).design, VALUES))),
+                                 joined(drawn(path.with_suffix(".yaml").read_text(), VALUES)))
 
     def test_every_compose_file_can_be_drawn(self):
         """Also one with no name, or with variables nobody gives a value."""
-        for path in sorted(STACKS.rglob("*.yaml")):
+        for path in stack_files():
             with self.subTest(str(path.relative_to(STACKS))):
-                self.assertTrue(mermaid(of_compose(read_stack(path.read_text()), {})).startswith("flowchart LR\n"))
+                self.assertTrue(drawn(path.read_text(), {}).startswith("flowchart LR\n"))
 
 
 if __name__ == "__main__":

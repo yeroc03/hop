@@ -17,7 +17,33 @@ from pathlib import Path
 TESTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TESTS.parent))           # the package, without installing it
 
+from hop import formats                          # noqa: E402  (it's on the path only now)
+
 STACKS = TESTS / "stacks"
+HOP = STACKS / "hop"
+
+# A small .hop to put lines after.
+HEAD = """\
+stack s
+$root = /volume2/x
+$in   = $root(_in)
+$out  = $root(out)
+"""
+
+
+def examples() -> list[Path]:
+    """The example .hop files."""
+    return sorted(HOP.glob("*.hop"))
+
+
+def compiled(text: str, folder: Path | None = HOP) -> formats.Read:
+    """A .hop, read: its stack, and what's said of it."""
+    return formats.read(text, "test.hop", folder)
+
+
+def to_yaml(text: str, onto: str | None = None, **how) -> str:
+    """A .hop as a compose file, or put into the one that's there."""
+    return formats.write(compiled(text), formats.COMPOSE, onto, **how)[0]
 
 
 def stack_files() -> list[Path]:

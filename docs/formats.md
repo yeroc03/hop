@@ -11,32 +11,40 @@
 
 ## The stack in the middle
 
-A `.stack` is to be what every form is read into, and written from. A `.hop` is compiled straight to one, and a
-`.json` is one already. What's wrong with them, their `.graph` and their diagram are worked out from it. A compose file
-still goes its own way, as all of it did, so for now:
-
-| | |
-|---|---|
-| `hop movies.hop movies.stack` | yes |
-| `hop movies.json movies.stack` | yes |
-| `hop movies.stack movies.json` | yes: resolved, with the env file's values |
-| `hop movies.yaml movies.stack` | not yet |
-| `hop movies.stack movies.graph`, or a diagram | yes |
-| a `.stack` to a `.yaml` or a `.hop` | not yet |
+Every form is read into a `.stack`, and written from one. So what a hopper is has one description, hopper's own, and what's
+wrong with a stack, its `.graph` and its diagram are worked out once, whatever it came from.
 
 In Python it's a `Stack`, a `.stack` and its env file together:
 
 ```python
 from hop.stack import Stack
 
-stack = Stack.open("movies.stack")          # or a .hop, or a .json
-stack.save("copy.stack")
-stack.to_json()                             # resolved
+stack = Stack.open("movies.yaml")           # or a .hop, a .stack, a .json
+stack.save("movies.stack")
+stack.to_json()                             # resolved, with the env file's values
 stack.only("tv").to_json()                  # what that one hopper runs from
+stack.to_yaml(), stack.to_hop(), stack.to_mermaid()
 ```
 
 The env file's values are never printed or saved. `to_json` puts in the ones hopper has a place for, and what may
 be a secret by its name.
+
+## Writing into a compose file
+
+The compose file is what's deployed, and often what's edited by hand, so hop doesn't make a new one over it.
+`hop movies.stack movies.yaml --force` reads the file that's there, compares the two stacks, and sets the values that
+differ, each where it is. A stack that's the same leaves the file as it was, byte for byte.
+
+- **What a stack has no place for stays**: comments, the order and the layout, another service, a network.
+- **A hopper's mounts follow its folders.** They're worked out, so an output in another share brings that share's mount,
+  and takes out one that nothing uses.
+- **A variable stays a variable**, in the file's own words: `${MOVIES:-/volume2/movies}`.
+- **From a `.hop` or a `.json`, only what you changed is written.** Neither can say everything a compose file does (a
+  memory limit, a workspace set by hand), so hop compares the new one with what the old file would have said in that form,
+  and takes the difference, as git merges. An edit to a command that replaces something hop can't say is a warning.
+
+A `.hop` that's there is taken care of too. Written over with `--force`, it stays as it is when it says the same
+stack already. Otherwise it's printed again with the names it had, and its comments go.
 
 ## What never changes
 
@@ -46,16 +54,20 @@ the same steps in the same order. The tests take every example all the way round
 
 ## What's lost
 
-Notes and names belong to the file they were written in. Beyond that:
+Notes belong to the file they were written in, and names of folders and processors to the `.hop`. Beyond that:
 
 | Going to | It has no room for | So |
 |---|---|---|
-| **hop** | a setting written with a `${VARIABLE}`; `PUID`, `TZ`, `APPRISE_URLS` and the rest of what hopper reads from a stack's env file; two hoppers filling a third's folder without naming it | the first and last are listed at the end of the `.hop`; for the second there's a note |
-| **json**, from a `.hop` or a `.stack` | variables (the values are there instead); what an env file gives a hopper's processor | there's a note for the second |
-| **json**, from compose | variables; what an env file gives a hopper's processor; mounts other than the share; a data folder that isn't `<root>/<stack>/<hopper>/data` | there's a note for all but the first |
-| **compose**, from json | which share a folder is in | on a Synology it's `/volume2/movies`; anywhere else, the folder that holds all of the hopper's |
+| **stack** | a service that's no hopper, a network | there's a note |
+| **hop** | that too; two hoppers filling a third's folder without naming it; a setting or a limit written with a `${VARIABLE}`; how a hopper's container is run, beyond the usual; `PUID`, `TZ`, `APPRISE_URLS` and the rest of what hopper reads from a stack's env file | they're listed at the end of the `.hop`; for the last there's a note |
+| **json** | variables (the values are there instead); what an env file gives a hopper's processor | there's a note for the second |
 
 A **note** goes to standard error. Nothing else is left out.
+
+**A compose file can say a few things a `.stack` can't**: a variable that means one thing when it's set and another when
+it isn't (`${X:+...}`), a default made of another variable, a token's value written straight in (it belongs in the env
+file). hop says which, and makes no `.stack`, `.hop`, `.json` or `.graph` of it, since that would be another stack. The file
+itself is right: it can be written into, and hopper-yard deploys it.
 
 ## Secrets
 
@@ -134,6 +146,3 @@ to another, so what's said goes by that hopper's `--staging`:
 
 On a Synology a share is `/volume2/movies`. Anywhere else a path can't say where a disk is mounted, so hop takes the
 first folder (`/srv`), and `hopper check` finds the rest on the machine itself.
-
-A compose file still goes by the older rule, that a hopper's folders in two shares are always a problem. That changes
-when a compose file is read into a `.stack`.

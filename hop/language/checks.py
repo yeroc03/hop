@@ -1,4 +1,4 @@
-"""Stage 6: the checks, cited by .hop line.
+"""What's wrong with a stack, in .hop's words and cited by .hop line.
 
 A stack's rules (rules.check) are asked of the .stack, with every variable in its folders filled
 in from the env files. Their messages are then put in .hop's words: a folder's path becomes
@@ -12,41 +12,27 @@ Then .hop's own checks, which only a .hop can know:
     folder                      folders and why.txt notes as files
 
 (A glob line outside its hopper's output, and fields or globs on a hopper that
-doesn't run @move, are found while building: build.py.)
+doesn't run @move, are found while its facts are gathered: design.py.)
 """
 from __future__ import annotations
 
-import copy
 import re
 from fnmatch import fnmatchcase
+from typing import Mapping
 
 from hopper.spec.design import Design
 
 from .. import rules, variables
-from ..model import Mount, Stack
 from .facts import Facts, Rule
 from .mistakes import Mistake
 from .names import Names
 
 
-def check(design: Design, names: Names, facts: Facts, values: dict[str, str]) -> list[Mistake]:
+def check(design: Design, names: Names, facts: Facts, values: Mapping[str, str]) -> list[Mistake]:
     sources = SourceMap(names, facts, values)
     found = [Mistake(problem.level, sources.words(problem.message), sources.line(problem))
              for problem in rules.check(design, values)]
     return found + overlapping_globs(facts) + unpinned(facts) + taking_leftovers(facts)
-
-
-# -- the stack as compose will run it -----------------------------------------------------------
-
-def resolved_copy(stack: Stack, values: dict[str, str]) -> Stack:
-    resolved = copy.deepcopy(stack)
-    for hopper in resolved.hoppers:
-        for setting in ("input", "output", "unprocessed", "workspace"):
-            path = getattr(hopper, setting)
-            setattr(hopper, setting, path and variables.fill_known(path, values))
-        hopper.mounts = [Mount(variables.fill_known(m.source, values), variables.fill_known(m.target, values))
-                         for m in hopper.mounts]
-    return resolved
 
 
 # -- problems in .hop's words -------------------------------------------------------------------
@@ -54,7 +40,7 @@ def resolved_copy(stack: Stack, values: dict[str, str]) -> Stack:
 class SourceMap:
     """Where each hopper and folder is in the .hop file, and what its paths look like."""
 
-    def __init__(self, names: Names, facts: Facts, values: dict[str, str]):
+    def __init__(self, names: Names, facts: Facts, values: Mapping[str, str]):
         self.hoppers = {name: (plan.lines[0] if plan.lines else plan.hopper.line)
                         for name, plan in facts.plans.items()}
         self.paths: dict[str, tuple[str, int]] = {}
