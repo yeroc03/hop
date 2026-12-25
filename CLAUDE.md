@@ -18,7 +18,7 @@ and only from its spec, `hopper.spec`. `external/hopper/docs/spec.md` and `docs/
 .yaml ──read────▶   a .stack   ──write──▶ .yaml (into the one that's there), .json
 .json ──────────▶      │
 .stack ─────────▶      ▼
-                   its graph   ──▶ .graph, mermaid, what's wrong with it
+.graph ─────────▶  its graph   ──▶ .graph, mermaid, what's wrong with it
 ```
 
 Every form is read into a `.stack` and written from one (hopper's `spec.design`). The project's `claude/hopper/redesign.md` has
@@ -110,9 +110,12 @@ python3 -m hop tests/stacks/hop/tv.hop   # from a clone (needs yaml-edit)
 Lifted out of hopper-yard 0.10.1 with its history (2026-12-21). hopper-yard has it as a submodule, `external/hop`,
 since its 0.11.0.
 
-`external/hopper` is at hopper's 0.17.1. hopper-yard checks that its own hopper is the same commit.
+`external/hopper` is at hopper's 0.19.0. hopper-yard checks that its own hopper is the same commit.
 
 The redesign's steps 1 to 5 are done (December 2026). Step 6 is hopper-stack's.
+
+Every form can be read but the diagram. A `.graph` says some things twice, so it's checked as it's read
+(`graph.check`): an edit that isn't made in both places is refused, never dropped.
 
 Not done: `overlapping_globs` (`language/checks.py`) uses `fnmatch`, which isn't hopper's rule (`rules.match`): it
 misses `*.jpg` after `*.JPG`. Not a plain swap, since `a.nfo` after `/*.nfo` must stay quiet. A fan-in through an

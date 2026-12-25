@@ -3,7 +3,7 @@
 It's two things together, kept apart inside: what a .stack says (hopper's own ``Design``), and
 what its env file gives the variables in it. It has a method for each thing to make of a stack:
 
-    stack = Stack.open("media.stack")           or a .hop, a .json, a compose file
+    stack = Stack.open("media.stack")           or a .hop, a .json, a .graph, a compose file
     stack.save("copy.stack")
     stack.to_json()                             resolved: real folders, every default
     stack.only("movies").to_json()              what that one hopper runs from

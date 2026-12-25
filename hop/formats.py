@@ -4,7 +4,7 @@
     hop        .hop                 the language (language/)               read, written
     compose    .yaml .yml           a compose file (yaml.py)               read, written
     json       .json                resolved: nothing left to fill in      read, written
-    graph      .graph               its graph (hopper.spec.graph)          written
+    graph      .graph               its graph (hopper.spec.graph)          read, written
     mermaid    .mmd .mermaid        the same as a diagram (drawing.py)     written
 
 Every form is read into a Stack, and written from one: none by way of another. What a form has no room for
@@ -17,7 +17,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Callable
 
-from hopper.spec import design
+from hopper.spec import design, graph
 from hopper.spec import resolved as spec
 from hopper.spec.contract import ContractError
 from hopper.spec.design import Design
@@ -34,8 +34,7 @@ STACK, HOP, COMPOSE, JSON, GRAPH, MERMAID = "stack", "hop", "compose", "json", "
 FORMATS = {STACK: (".stack",), HOP: (".hop",), COMPOSE: (".yaml", ".yml"), JSON: (".json",), GRAPH: (".graph",),
            MERMAID: (".mmd", ".mermaid")}
 HOLDS_LESS = (HOP, JSON)                # written over a file, only what was changed in them is
-ONLY_WRITTEN = {GRAPH: "a .graph is only written: it's made from a .stack, which says the same in fewer words",
-                MERMAID: "a diagram is only written: it's made from a .stack"}
+ONLY_WRITTEN = {MERMAID: "a diagram is only written: it leaves out most of the stack"}
 
 
 class FormatError(Exception):
@@ -94,6 +93,12 @@ def read(text: str, file: str = "", folder: Path | None = None, env_file: Path |
         found = yaml.read(text)
         stack, said = Stack.of(found.design, folder, env_file), found.said
         mounts = yaml.mount_problems(found, stack.env.all())
+    elif form == GRAPH:
+        found = graph.read(text)
+        designed = graph.to_design(found)
+        design.write(designed)                                  # raises for one that isn't a stack
+        stack = Stack.of(designed, folder, env_file)
+        graph.check(found, stack.env.all())
     else:
         designed = design.read(text) if form == STACK else as_designed(design_in_json(text))
         stack = Stack.of(designed, folder, env_file)

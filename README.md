@@ -72,7 +72,7 @@ hop movies.hop movies.yaml --force  into the compose file that's there: only wha
 | `hop` | `.hop` | yes | yes |
 | `compose` | `.yaml` `.yml` | yes | yes |
 | `json` | `.json` | yes | yes |
-| `graph` | `.graph` | | yes |
+| `graph` | `.graph` | yes | yes |
 | `mermaid` | `.mmd` `.mermaid` | | yes |
 
 A file's name says which form it's in. Every form is read into [a `.stack`](docs/formats.md#the-stack-in-the-middle) and
