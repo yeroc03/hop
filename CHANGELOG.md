@@ -1,6 +1,6 @@
 # Changes
 
-## Unreleased
+## 0.4.0
 
 - **Every form is read into a `.stack`, and written from one** (hopper's form of a stack as it's designed, its variables by
   their names). So any form that can be read can be written as any other, a compose file and a `.hop` too, by one way
@@ -37,7 +37,7 @@
 - **A `.graph`** in place of `.graph.json`: networkx's own form, with the hoppers whole and the files a splitter sends
   each way. A `.graph` and a diagram can be made of a `.stack`. A diagram also shows the folders nothing uses.
 - hop needs [networkx](https://networkx.org) (3.4 or newer), for hopper's graph of a stack.
-- hopper is taken up at 0.17.0.
+- hopper is taken up at 0.17.1.
 - A hopper that splits files into others (`#split *.pdf | #pdfs`) with nothing feeding it is a problem, as any
   hopper without an input is. hop crashed.
 - `env` takes a plain file's name. A glob crashed hop, and `{a}` or `"a #b"` wrote a compose file that named
