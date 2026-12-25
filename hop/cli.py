@@ -98,7 +98,7 @@ def parser() -> argparse.ArgumentParser:
     lines = (__doc__ or "").split("\n\n", 1)
     made = argparse.ArgumentParser(prog="hop", description=lines[0], epilog=lines[1],
                                    formatter_class=argparse.RawDescriptionHelpFormatter)
-    made.add_argument("input", metavar="FROM", help="the stack: a .stack, a .hop, a compose file or a .json (-: standard input)")
+    made.add_argument("input", metavar="FROM", help="the stack: a .stack, a .hop, a compose file, a .json or a .graph (-: standard input)")
     made.add_argument("out", metavar="TO", nargs="?", help="the file to write (without one: to the screen)")
     made.add_argument("-t", "--to", choices=list(FORMATS), help="what to put on the screen (a .stack, unless this says)")
     made.add_argument("--force", action="store_true", help="write TO though it's there. In a compose file only what's different "

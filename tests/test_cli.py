@@ -90,7 +90,7 @@ class ConvertingTests(Case):
         self.assertEqual(content["hoppers"][0]["process"]["location"], "http://gitea.home.lan/hopper/filebot.git")
 
     def test_every_way_round_ends_in_the_same_stack(self):
-        """.hop, compose, .stack and .json, each made from each other: every hopper does the same. How its
+        """.hop, compose, .stack, .graph and .json, each made from each other: every hopper does the same. How its
         container is started isn't what it does, and only a compose file says all of that."""
         def does(path):
             content = json.loads(self.good(path, "-t", "json"))
@@ -98,7 +98,8 @@ class ConvertingTests(Case):
         for path in sorted(self.folder.glob("*.hop")):
             expected = does(path)
             for way in (("yaml",), ("json",), ("stack",), ("yaml", "hop"), ("json", "hop"), ("json", "yaml"), ("stack", "json"),
-                        ("json", "yaml", "hop"), ("yaml", "json", "hop", "yaml"), ("yaml", "hop", "stack", "json", "stack")):
+                        ("json", "yaml", "hop"), ("yaml", "json", "hop", "yaml"), ("yaml", "hop", "stack", "json", "stack"),
+                        ("graph",), ("graph", "graph"), ("yaml", "graph", "yaml"), ("json", "graph", "hop"), ("hop", "graph", "stack", "graph", "json")):
                 with self.subTest(path.name, way=way):
                     at = path
                     for number, extension in enumerate(way):
@@ -119,6 +120,47 @@ class ConvertingTests(Case):
         self.assertIn("${PROCESSORS}/pdf_printer.git", json.dumps(found["graph"]["hoppers"]))
         for name in ("pdf.hop", "pdf.json", "pdf.yaml"):
             self.assertEqual(lines(json.loads(self.good(self.folder / name, "-t", "graph"))), lines(found), name)
+
+    def test_a_graph_is_the_stack_it_was_made_from(self):
+        """Letter for letter, and without the env file that was beside it when it was made."""
+        away = self.folder / "away"
+        away.mkdir()
+        for path in sorted(self.folder.glob("*.hop")):
+            with self.subTest(path.name):
+                self.good(path, away / "a.graph")
+                self.good(path, away / "a.stack", "--force")
+                self.assertEqual(self.good(away / "a.graph"), (away / "a.stack").read_text())
+                self.assertEqual(self.good(away / "a.graph", "-t", "compose").split("\n", 1)[1],         # and its hoppers in their order
+                                 self.good(path, "-t", "compose").split("\n", 1)[1])
+                (away / "a.graph").unlink()
+
+    def test_a_graph_that_was_edited(self):
+        """What holds together is taken, and written into the compose file as any stack is. What doesn't is refused, and says why."""
+        file = self.folder / "tv.graph"
+        self.good(self.folder / "tv.yaml", file)
+        text = file.read_text()
+        file.write_text(text.replace("/_retry", "/_again"))
+        before = (self.folder / "tv.yaml").read_text()
+        self.good(file, self.folder / "tv.yaml", "--force")
+        self.assertEqual((self.folder / "tv.yaml").read_text(), before.replace("/_retry", "/_again"))
+        file.write_text(text.replace('"/volume2/tv/_retry"', '"/volume2/tv/_again"'))
+        status, out, err = self.hop(file, "-t", "hop")
+        self.assertEqual((status, out), (2, ""))
+        self.assertEqual(err, f"hop: {file}: the folder /volume2/tv/_again is written as ${{TV}}/_retry, which is another\n")
+
+    def test_a_graph_s_rules_go_by_the_env_file(self):
+        rules = {"kind": "standard", "name": "move", "arguments": ["*.mkv", "${WHERE}/{name}"]}
+        (self.folder / "w.stack").write_text(json.dumps({"format": 1, "stack": "w", "variables": {"WHERE": "tv"}, "hoppers": [
+            {"name": "a", "input": "/volume2/x/_in", "output": "/volume2/x/split", "process": rules, "docker": {"env_file": "w.env"}},
+            {"name": "b", "input": "/volume2/x/split/films", "output": "/volume2/x/out", "docker": {"env_file": "w.env"}}]}))
+        (self.folder / "w.env").write_text("WHERE=films\n")
+        self.good(self.folder / "w.stack", self.folder / "w.graph")
+        self.assertEqual(self.good(self.folder / "w.graph"), self.good(self.folder / "w.stack"))
+        (self.folder / "w.env").rename(self.folder / "elsewhere.env")
+        status, _, err = self.hop(self.folder / "w.graph")
+        self.assertEqual(status, 2)
+        self.assertIn("(if an env file gives ${WHERE} another value, it's needed too)", err)
+        self.good(self.folder / "w.graph", "--env-file", self.folder / "elsewhere.env")
 
     def test_a_diagram(self):
         self.good(self.folder / "pdf.yaml", self.folder / "pdf.mmd")
@@ -211,8 +253,8 @@ class RefusingTests(Case):
     def test_what_can_t_be_read_or_written(self):
         (self.folder / "a.txt").write_text("name: x\n")
         (self.folder / "odd.json").write_text('{"format": 1, "stack": "s", "hoppers": [{"nmae": "a"}]}')
-        self.good(self.folder / "tv.hop", self.folder / "tv.graph")
-        shutil.copy(self.folder / "tv.graph", self.folder / "g.json")
+        (self.folder / "odd.graph").write_text('{"graph": {"stack": "s", "hoppers": []}, "nodes": 1}')
+        shutil.copy(self.folder / "odd.graph", self.folder / "g.json")
         (self.folder / "broken.yaml").write_text("a: [")
         self.good(self.folder / "pdf.hop", self.folder / "pdf.mmd")
         self.good(self.folder / "tv.hop", self.folder / "tv.stack")
@@ -220,8 +262,8 @@ class RefusingTests(Case):
                 ((self.folder / "none.hop",), "none.hop: No such file"),
                 ((self.folder / "tv.hop", self.folder / "x.txt"), "x.txt: can't tell the format from its name (.stack, .hop, .yaml, .json, .graph, .mmd)"),
                 ((self.folder / "odd.json",), "odd.json: hopper 1: 'nmae' isn't something it has (did you mean name?)"),
-                ((self.folder / "tv.graph",), "tv.graph: a .graph is only written: it's made from a .stack, which says the same"),
-                ((self.folder / "g.json",), "g.json: a .graph is only written"),
+                ((self.folder / "odd.graph",), "odd.graph: nodes is a list of objects, each with its id and kind"),
+                ((self.folder / "g.json",), "g.json: nodes is a list of objects"),              # a .graph, whatever it's called
                 ((self.folder / "pdf.mmd", "-t", "json"), "pdf.mmd: a diagram is only written"),
                 ((self.folder / "broken.yaml",), "broken.yaml: not YAML that compose could read"),
                 ((self.folder / "tv.hop", "-t", "toml"), "invalid choice"),

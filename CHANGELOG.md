@@ -1,5 +1,14 @@
 # Changes
 
+## 0.5.0
+
+- **A `.graph` can be read** ([the graph](docs/formats.md#the-graph)): `hop media.graph media.stack`, or into a compose file.
+  It was only written, though the whole stack was in it. So another program can change a stack and hand it back. Only the
+  diagram can't be read now.
+- A `.graph` that somebody edited is refused when it says two things at once (a splitter's line that none of its rules makes),
+  with the line or the folder it's about.
+- hopper is taken up at 0.19.0.
+
 ## 0.4.0
 
 - **Every form is read into a `.stack`, and written from one** (hopper's form of a stack as it's designed, its variables by

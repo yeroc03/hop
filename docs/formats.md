@@ -6,7 +6,7 @@
 | **compose** | what Docker runs | deploying it |
 | **json** | hopper's own form ([field by field](https://github.com/yeroc03/hopper/blob/main/docs/stack.md)) | giving it to another program, or to a hopper |
 | **stack** | the same JSON, [as it was designed](https://github.com/yeroc03/hopper/blob/main/docs/stack.md#a-stack-as-its-designed): its variables by their names, and only what was chosen | keeping it, changing it, moving it to another machine |
-| **graph** | its hoppers and folders, and every line between them | looking at, or drawing it with another program |
+| **graph** | its hoppers and folders, and every line between them | looking at, or drawing or changing it with another program |
 | **mermaid** | a diagram | a page of Markdown |
 
 ## The stack in the middle
@@ -19,7 +19,7 @@ In Python it's a `Stack`, a `.stack` and its env file together:
 ```python
 from hop.stack import Stack
 
-stack = Stack.open("movies.yaml")           # or a .hop, a .stack, a .json
+stack = Stack.open("movies.yaml")           # or a .hop, a .stack, a .json, a .graph
 stack.save("movies.stack")
 stack.to_json()                             # resolved, with the env file's values
 stack.only("tv").to_json()                  # what that one hopper runs from
@@ -92,7 +92,7 @@ Two things to keep in mind:
 
 A `.graph` is the stack with every line between its hoppers and folders worked out: which hopper watches a
 folder, which ones fill it, and which files a splitter sends which way. It's for a person to look at, and for a
-program in another language that wants to draw a stack or follow a file through it. Some of the README's example:
+program in another language that wants to draw a stack, follow a file through it or change it. Some of the README's example:
 
 ```json
 {
@@ -122,7 +122,20 @@ and [networkx](https://networkx.org)'s own, so `networkx.node_link_graph` reads 
 without their folders: those are the lines. The folders have the values the env file gives them, as in a `.json`;
 everything else stays by name.
 
-It's only written. The `.stack` it's made from says the same in fewer words.
+**It holds the whole stack**, so `hop media.graph media.stack` gives the one it was made from, letter for letter.
+
+**An edit has to be made everywhere it's said.** A `.graph` says some things twice: a splitter's rules say which files go
+where, and so do its lines (`files`); a folder has its real path (`id`) and its path in the stack's words (`written`). When the two
+disagree hop refuses the file and says where, rather than guess which of them you meant:
+
+```text
+hop: tv.graph: the folder /volume2/tv/_again is written as ${TV}/_retry, which is another
+```
+
+It needs no env file, but for a variable in a splitter's rules, whose value decides where they lead. Keys of another
+program's own, a position to draw a box at, say, aren't read, and aren't there when hop writes the file again.
+
+To change a stack by hand, the `.stack` is easier: it says each thing once.
 
 ## What's wrong with a stack
 
