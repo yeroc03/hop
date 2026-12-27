@@ -24,7 +24,7 @@ from hop.language import HopError, compile_hop
 from hop.language.names import with_version
 from hop.language.printer import print_hop
 from hop.language.tokens import tokens
-from hop.templates import next_web_port
+from hop.templates import Setup, next_web_port
 from hopper import config
 from hopper.spec import contract, design
 
@@ -373,6 +373,11 @@ class EnvFilesTests(unittest.TestCase):
 
     def test_the_web_page_reads_them_too(self):
         self.assertEqual(ComposeFile(to_yaml(self.STACK.replace("ENV", "env a.env b.env"), web_ui=True)).env_files("web-ui"), ["a.env", "b.env"])
+
+    def test_a_hopper_that_s_new_in_a_file_reads_them_all(self):
+        file = to_yaml(HEAD + "#c = (@move)\n$in > #c\n", setup=Setup(env_file=["a.env", "b.env"]), web_ui=True)
+        self.assertIn("    env_file:\n      - a.env\n      - b.env\n", file)
+        self.assertEqual([ComposeFile(file).env_files(name) for name in ("c", "web-ui")], [["a.env", "b.env"]] * 2)
 
     def test_the_last_one_wins_every_time(self):
         """Which one did was chance: they went through a set, whose order is another in every process."""

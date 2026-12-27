@@ -19,7 +19,7 @@ class Setup:
     hoppers_folder: str = "/volume1/docker/hopper"   # each hopper's data: <this>/<stack>/<hopper>/data
     image: str = "hopper:latest"
     web_image: str = "hopper-stack:latest"
-    env_file: str = "stack.env"     # PUID, PGID, TZ and the stack's secrets, beside the compose file
+    env_file: str | list[str] = "stack.env"     # PUID, PGID, TZ and the stack's secrets, beside the compose file; or several
     web_port: int = 8380            # the web UI's port on the NAS: one per stack
 
 
@@ -76,13 +76,14 @@ def web_ui(name: str, setup: Setup = DEFAULT_SETUP) -> str:
     """The service of a stack's web UI, hopper-stack. It's a view of the stack and no part of it: the stack works
     without."""
     folder = f"{setup.hoppers_folder}/{name}"
+    env_file = setup.env_file if isinstance(setup.env_file, str) else f"[{', '.join(setup.env_file)}]"
     return f"""\
 web-ui:
   image: {setup.web_image}
   container_name: hopper-{name}-web-ui
   restart: unless-stopped        # no init: it handles docker stop itself
   command: ["--root", {json.dumps(folder)}]
-  env_file: {setup.env_file}            # it only reads PUID, PGID and TZ
+  env_file: {env_file}            # it only reads PUID, PGID and TZ
   ports: ["{setup.web_port}:8380"]
   volumes:
     - {folder}:{folder}      # finds <hopper>/data/hopper.db inside
@@ -114,7 +115,8 @@ def hopper(service: str, name: str, stack: str, setup: Setup = DEFAULT_SETUP) ->
     """A new hopper's service, but for its settings and its shares. Every hopper gets the Docker socket, as the
     owner's hoppers have now (hopper removes the tool containers it labelled through it). Its container is named
     hopper-<stack>-<name>, the stack a namespace (decided 2026-12-08, for looks: nothing finds a container by its name)."""
-    made = HOPPER_SERVICE.format(service=service, name=name, stack=stack, image=setup.image, env_file=setup.env_file,
+    env_file = setup.env_file if isinstance(setup.env_file, str) else "\n    ".join(f"- {file}" for file in setup.env_file)
+    made = HOPPER_SERVICE.format(service=service, name=name, stack=stack, image=setup.image, env_file=env_file,
                                  socket=blueprint.DOCKER_SOCKET)
     return made + f"    - {data_folder(setup, stack, name)}:{blueprint.DATA_DIR}\n"
 
