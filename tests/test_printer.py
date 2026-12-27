@@ -88,7 +88,7 @@ class PrintingTests(unittest.TestCase):
         file = to_yaml(HEAD + "@run = ffmpeg:v1\n+p = print:v1\n#a = (@run(x --key KEY) +p(KEY) LANG=KEY)\n$in > #a\n").replace("KEY", "${KEY}")
         hop, back = round_trip(file)
         self.assertEqual(back, file)
-        self.assertIn("\n<KEY>\n", hop)
+        self.assertIn("\nvar <KEY>\n", hop)
         self.assertIn('#a = (@ffmpeg(x --key "${KEY}") +print("${KEY}") LANG="${KEY}")\n', hop)
         self.assertEqual(design.resolve(compile_hop(hop).design, {"PROCESSORS": "http://p", "POSTPROCESSORS": "http://p", "KEY": "k"}).hoppers[0].process.arguments,
                          ("x", "--key", "k"))
@@ -150,7 +150,7 @@ class PrintingTests(unittest.TestCase):
         self.assertIn("+calibre_add = calibre-add", hop)           # ${POSTPROCESSORS}/calibre-add.git
         self.assertIn("@filebot = filebot", hop)                   # ${PROCESSORS}/filebot.git
         literal = text.replace("${PROCESSORS}/filebot.git", "http://gitea.home.lan/hopper/filebot.git@v1")
-        self.assertIn("@filebot = http://gitea.home.lan/hopper/filebot.git@v1", printed(literal))
+        self.assertIn("@filebot = http://gitea.home.lan/hopper/filebot.git:v1", printed(literal))
         self.assertIn('#movies = (@filebot(TheMovieDB "{ny} {vf}" --file-filter "f.video && minutes >= 3" '
                       "-non-strict) +cleanup +notify +jellyfin CLEANUP_PATTERNS=", hop)
         self.assertIn("$movies_download > #movies > $movies_sorted 2> $movies_unsorted", hop)

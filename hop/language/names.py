@@ -21,8 +21,9 @@ a postprocessor.
 
 A short name is written through its organization's stack variable: a
 processor's ${PROCESSORS}/filebot.git@v1, a postprocessor's
-${POSTPROCESSORS}/print.git@v1. The file may declare either (with a default,
-or required); undeclared, it's taken as written, its value from the env file.
+${POSTPROCESSORS}/print.git@v1. The file may declare either; undeclared, it's
+taken as written, its value from the env file. So is any variable that a folder
+uses ($movies = <MOVIES>). Whether the env file has it is formats.read's to ask.
 With a catalog of processors at hand (find_processor), a
 processor's short name must be in it. What comes out is each one's source, the
 first word of its command in hopper's settings.
@@ -45,18 +46,20 @@ from .tokens import Token
 BUILT_IN_PROCESSORS = ("move", *contract.WHOLE)         # and all and none: a command in a word
 BUILT_IN = {"processor": BUILT_IN_PROCESSORS, "preprocessor": (preprocessor.BASE,)}
 SHORT_NAME = re.compile(r"(?P<name>[A-Za-z0-9._-]+)(:(?P<tag>[A-Za-z0-9._+-]+))?")
+VERSIONED = re.compile(r"(?P<address>[^/].*[^/]/[^/:@]+):(?P<tag>[A-Za-z0-9._+-]+)")      # not a port: that's before the last /
 
 
 @dataclass
 class Variable:
     name: str
-    default: str | None         # None: required
-    line: int
+    default: str | None         # None: the env file has to have it
+    line: int                   # where it's declared, else first used
+    column: int
     declared: bool = True       # False: PROCESSORS or POSTPROCESSORS, used by a short name
 
     @property
     def spelled(self) -> str:
-        """As compose reads it: ${MOVIES:-/volume2/movies}, ${INBOX:?} when required, and
+        """As compose reads it: ${MOVIES:-/volume2/movies}, ${INBOX:?} with no default, and
         ${PROCESSORS} when the file uses it without declaring it."""
         if not self.declared:
             return f"${{{self.name}}}"
@@ -122,6 +125,13 @@ class Names:
     hoppers: dict[str, Hopper]      # in the order they're declared
     default_preprocessor: dict[str, str] | None = None      # default ^patient: its settings
     steps: dict[str, list[str]] = field(default_factory=dict)   # each declared one, in words
+
+
+def with_version(source: str) -> str:
+    """https://.../filebot:v1.0 as hopper has it, https://.../filebot@v1.0. hop has one way to write a version, a
+    colon; @ is a processor here, but an address with one is left as it is."""
+    found = VERSIONED.fullmatch(source)
+    return f"{found['address']}@{found['tag']}" if found else source
 
 
 def no_dollar(text: str, token: Token) -> None:
@@ -226,12 +236,11 @@ class Resolver:
 
     def variable(self, token: Token) -> Variable:
         if token.text not in self.variables:
-            declaration = self.lookup(token)
-            default = declaration.value
+            declaration = self.declared["variable"].get(token.text)
+            at, default = (declaration.name, declaration.value) if declaration else (token, None)
             if default is not None:
                 no_dollar(default.text, default)
-            self.variables[token.text] = Variable(token.text, default.text if default is not None else None,
-                                                  declaration.name.line)
+            self.variables[token.text] = Variable(token.text, default.text if default is not None else None, at.line, at.column)
         return self.variables[token.text]
 
     # -- folders --------------------------------------------------------------------------------
@@ -313,7 +322,7 @@ class Resolver:
 
     def source(self, name: str, value: Token) -> Processor:
         """A processor's source: a short name (pinned with :tag), an address, or a folder."""
-        text = value.text
+        text = with_version(value.text)
         if text.startswith(("./", "../")):
             raise error_at(f"{text}: a processor's folder is an absolute path, since it's mounted "
                            "into the hopper at its own path", value)
@@ -328,14 +337,14 @@ class Resolver:
                 and not self.find_processor(repository):
             raise error_at(f"{text}: the catalog of processors has "
                            f"no {repository}; check its name, or give its full address", value)
-        address = self.in_organization(blueprint.PROCESSORS, repository, tag)
+        address = self.in_organization(blueprint.PROCESSORS, repository, tag, value)
         return Processor(name, "repo", address, tag is not None, line=value.line)
 
-    def in_organization(self, variable: str, repository: str, tag: str | None) -> str:
+    def in_organization(self, variable: str, repository: str, tag: str | None, at: Token) -> str:
         """A short name's address through its organization's variable:
         ${PROCESSORS}/filebot.git@v1 (${PROCESSORS:-https://...}/... when the file
         gives it a default)."""
-        declared = self.variables.setdefault(variable, Variable(variable, None, 0, declared=False))
+        declared = self.variables.setdefault(variable, Variable(variable, None, at.line, at.column, declared=False))
         return f"{declared.spelled}/{repository.removesuffix('.git')}.git" + (f"@{tag}" if tag else "")
 
     # -- steps ----------------------------------------------------------------------------------
@@ -362,11 +371,11 @@ class Resolver:
         (a short name, pinned with :tag, an address or a file)."""
         if name.kind == "step":
             return self.step(name)
-        text = name.text
+        text = with_version(name.text)
         short = SHORT_NAME.fullmatch(text)
         if text.startswith("/") or short is None:
             return [text]
-        return [self.in_organization(blueprint.POSTPROCESSORS, short["name"], short["tag"])]
+        return [self.in_organization(blueprint.POSTPROCESSORS, short["name"], short["tag"], name)]
 
     # -- preprocessors --------------------------------------------------------------------------
 

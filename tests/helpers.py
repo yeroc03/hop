@@ -42,8 +42,8 @@ def compiled(text: str, folder: Path | None = HOP) -> formats.Read:
 
 
 def to_yaml(text: str, onto: str | None = None, **how) -> str:
-    """A .hop as a compose file, or put into the one that's there."""
-    return formats.write(compiled(text), formats.COMPOSE, onto, **how)[0]
+    """A .hop as a compose file, or put into the one that's there. With no env files to look in, so any <NAME> will do."""
+    return formats.write(compiled(text, None), formats.COMPOSE, onto, **how)[0]
 
 
 def stack_files() -> list[Path]:

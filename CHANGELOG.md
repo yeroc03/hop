@@ -1,5 +1,18 @@
 # Changes
 
+## 0.7.0
+
+- **`$movies = <MOVIES>` is enough** when the env file has `MOVIES`. It needed a line of its own, `<MOVIES>`, too.
+- **`var <NAME>` declares a variable** ([variables](docs/language.md#variables-and-secrets)): `var <INBOX>`, or with a default,
+  `var <MOVIES> = /volume2/movies`, where `var` can be left out. It takes the place of a `<NAME>` line, which said nothing by
+  itself and is an error now that says what to write.
+- **A variable with no value is an error** in a `.hop`, at the line that names it, and nothing is written. It was a warning, and
+  the compose file couldn't be used. `PROCESSORS` and `POSTPROCESSORS` too, when a short name uses them. A `.stack` or a compose file
+  is read as before.
+- **A version goes after a colon in an address too**: `https://example.org/me/mine:v2`, as in `filebot:v1.0`. It was
+  taken for the repository's name. `@v2` still works, and a `.hop` that hop prints has the colon.
+- For Python: `formats.read` takes `more`, values that are about to be in the env file.
+
 ## 0.6.0
 
 - **A stack can have several env files**: `env common.env media.env`, or an `env` line for each. Every hopper reads them all, and

@@ -15,7 +15,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Mapping
 
 from hopper.spec import design, graph
 from hopper.spec import resolved as spec
@@ -25,6 +25,7 @@ from hopper.spec.design import Design
 from . import blueprint, yaml
 from .env import KNOWN
 from .language import HopError, Mistake, compile_hop, looks_like_hop
+from .language.names import Variable
 from .language.printer import names_in, print_hop
 from .merge import merge
 from .stack import Stack, as_designed, env_files_in, env_files_of
@@ -76,9 +77,10 @@ class Read:
 
 
 def read(text: str, file: str = "", folder: Path | None = None, env_file: Path | None = None,
-         find_processor: Callable[[str], str | None] | None = None) -> Read:
+         find_processor: Callable[[str], str | None] | None = None, more: Mapping[str, str] | None = None) -> Read:
     """A stack from a text, in the form its file's name says or else that it looks like. folder is where its env
-    files are; env_file is one to read instead of them. Raises HopError, ComposeError, ContractError or FormatError."""
+    files are; env_file is one to read instead of them, and more is what
+    they're about to have too. Raises HopError, ComposeError, ContractError or FormatError."""
     form, looked = format_of(file) or looks_like(text), folder is not None or env_file is not None
     if form in (STACK, JSON) and is_graph(text):
         form = GRAPH
@@ -87,6 +89,10 @@ def read(text: str, file: str = "", folder: Path | None = None, env_file: Path |
     if form == HOP:
         compiled = compile_hop(text, find_processor)
         stack = Stack.of(compiled.design, folder, env_file)
+        if more:
+            stack = replace(stack, env=stack.env.under(more))
+        if looked and stack.missing():              # with nowhere to look, nobody can tell
+            raise HopError([undefined(name, compiled.names.variables.get(name), stack) for name in stack.missing()])
         return Read(stack, form, text, compiled.wrong(stack.env.all_values()), looked)
     said, mounts = [], []
     if form == COMPOSE:
@@ -104,6 +110,21 @@ def read(text: str, file: str = "", folder: Path | None = None, env_file: Path |
         stack = Stack.of(designed, folder, env_file)
     said += [Mistake(problem.level, problem.message) for problem in [*mounts, *stack.problems()]]
     return Read(stack, form, text, said, looked)
+
+
+def undefined(name: str, variable: Variable | None, stack: Stack) -> Mistake:
+    """A variable that's used, or said to exist, and has no value anywhere: compose couldn't take the file. variable
+    is None for one that's inside an address (https://${HOST}/...)."""
+    files = env_files_in(stack.design)
+    gone = [file for file in files if file not in stack.env.files]
+    where = "the env file" if stack.env.instead is not None else " or ".join(files)
+    why = f" ({' and '.join(gone)} {'isn' if len(gone) == 1 else 'aren'}'t there)" if gone and stack.env.instead is None else ""
+    message = f"<{name}> has no value: it isn't in {where}{why}, and has no default here (var <{name}> = ...)"
+    if variable is None:
+        return Mistake("error", message)
+    if not variable.declared:
+        message += ". A short name needs it: it's the address of the organization the repository is in"
+    return Mistake("error", message, variable.line, variable.column)
 
 
 def design_in_json(text: str) -> Design:

@@ -5,7 +5,7 @@ from what hop can't say, which it names in a comment rather than leaving out qui
 
 Names are made the same way every time, so a stack printed twice reads the same:
 
-    <MOVIES>             a variable, with its default
+    var <MOVIES>         a variable, with its default
     $movies              a share: its variable's name, else its folder's, lower case
     $movies_download     a folder in it: the share's name, then each part of the path
                          (templates left out), joined by _ (a second of a name: _2)
@@ -41,7 +41,7 @@ from ..yaml import variables_of
 from . import preprocessor
 from .facts import gather
 from .mistakes import HopError
-from .names import resolve
+from .names import resolve, with_version
 from .parse import SETTING, parse
 from .tokens import tokens
 
@@ -111,13 +111,15 @@ def closed(word: str) -> bool:
 def source_as_hop(source: str, variable: str) -> str:
     """A source as hop declares it: a short name (filebot:v1) for a repository in
     its organization, written through the variable (${PROCESSORS}/filebot.git@v1),
-    which is what a short name compiles to; else the source itself, quoted."""
+    which is what a short name compiles to; else its address, its version after a
+    colon too (https://.../filebot.git:v1), or its folder, quoted."""
     last = source.rsplit("/", 1)[-1]
     address, ref = source.rsplit("@", 1) if "@" in last else (source, "")
     found = blueprint.organization_of(address)
     if found and found[0] == variable and (not ref or SHORT_REF.fullmatch(ref)):
         return found[1] + (f":{ref}" if ref else "")
-    return quote(source)
+    versioned = f"{address}:{ref}"
+    return quote(versioned if ref and with_version(versioned) == source else source)
 
 
 def slug(text: str) -> str:
@@ -196,10 +198,10 @@ class Printer:
         found = []
         for name in dict.fromkeys(named):
             default = self.stack.variables.get(name)
-            found.append(f"<{name}>" + ("" if default is None else f" = {quote(doubled(default))}"))
+            found.append(f"var <{name}>" + ("" if default is None else f" = {quote(doubled(default))}"))
         for name in (blueprint.PROCESSORS, blueprint.POSTPROCESSORS):
-            if self.stack.variables.get(name) is not None and not any(line.startswith(f"<{name}>") for line in found):
-                found.append(f"<{name}> = {quote(doubled(self.stack.variables[name]))}")
+            if self.stack.variables.get(name) is not None and not any(line.startswith(f"var <{name}>") for line in found):
+                found.append(f"var <{name}> = {quote(doubled(self.stack.variables[name]))}")
         return found
 
     # -- folders ---------------------------------------------------------------------------------

@@ -7,7 +7,7 @@ anything else is there by its name, ${GOTIFY_TOKEN}.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Iterable, Mapping
 
@@ -48,6 +48,10 @@ class Env:
     def from_file(cls, path: Path) -> Env:
         """One file for all of them."""
         return cls(instead=read_values([path]))
+
+    def under(self, values: Mapping[str, str]) -> Env:
+        """With more values, for what none of these says."""
+        return replace(self, files={"": values, **self.files})
 
     def all_values(self) -> dict[str, str]:
         """What fills in the stack's ${NAMES}."""
