@@ -3,7 +3,7 @@
 stack sorting
 env stack.env
 
-<INBOX>
+var <INBOX>
 
 $inbox     = <INBOX>
 $in        = $inbox(_download)

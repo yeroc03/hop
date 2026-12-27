@@ -141,7 +141,7 @@ class DesignTests(unittest.TestCase):
         self.assertEqual(found["d"]["process"], {"kind": "standard", "name": "all"})
 
     def test_a_name_that_s_declared_is_a_variable_and_any_other_dollar_is_text(self):
-        text = "stack s\n<HERE> = /volume2/x\n<THERE>\n$in = <HERE>\n@mine = /dev/mine\n" \
+        text = "stack s\n<HERE> = /volume2/x\nvar <THERE>\n$in = <HERE>\n@mine = /dev/mine\n" \
                "#a = (@mine(${HERE}/fonts $B ${file%.*} ${OTHER} $$))\n$in > #a\n"
         done = compile_hop(text)
         self.assertEqual(done.design.variables, {"HERE": "/volume2/x", "THERE": None})

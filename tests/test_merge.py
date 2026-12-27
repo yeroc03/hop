@@ -141,7 +141,7 @@ class JsonTests(unittest.TestCase):
 
     def test_a_share_that_only_the_env_file_knows(self):
         """${INBOX}/.work and /volume2/inbox/.work are one folder."""
-        file = to_yaml("stack s\n<INBOX>\n$r = <INBOX>\n$in = $r(in)\n$out = $r(out)\n#a = (@move)\n$in > #a > $out\n") \
+        file = to_yaml("stack s\n$r = <INBOX>\n$in = $r(in)\n$out = $r(out)\n#a = (@move)\n$in > #a > $out\n") \
             .replace("      HOPPER_PROCESS", "      HOPPER_WORKSPACE: ${INBOX:?}/.hopper/a\n      HOPPER_PROCESS")
         self.assertEqual(self.write(json.dumps(self.json(file)), "x.json", file)[0], file)
 

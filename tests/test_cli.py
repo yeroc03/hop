@@ -71,10 +71,10 @@ class ConvertingTests(Case):
         self.assertEqual(ComposeFile((self.folder / "new.yaml").read_text()).service_names(), ["tv", "anime"])
 
     def test_a_stack_needs_no_env_file_and_a_json_of_it_does(self):
+        self.good(self.folder / "tv.hop", self.folder / "tv.stack")
         (self.folder / "stack.env").rename(self.folder / "values.env")
-        status, _, err = self.hop(self.folder / "tv.hop", self.folder / "tv.stack")
-        self.assertEqual(status, 0)
-        self.assertNotIn("stack.env", err)
+        status, _, err = self.hop(self.folder / "tv.stack", self.folder / "again.stack")
+        self.assertEqual((status, err), (0, ""))
         self.assertIn("${PROCESSORS}/filebot.git", (self.folder / "tv.stack").read_text())
         self.assertIn("PROCESSORS have no value", self.hop(self.folder / "tv.stack", self.folder / "tv.json")[2])
         self.good(self.folder / "tv.stack", self.folder / "tv.json", "--env-file", self.folder / "values.env")
@@ -277,16 +277,27 @@ class RefusingTests(Case):
                 self.assertIn(said, err)
 
     def test_a_variable_without_a_value_is_named(self):
+        self.good(self.folder / "tv.hop", self.folder / "tv.stack")
         (self.folder / "stack.env").unlink()
         status, _, err = self.hop(self.folder / "tv.yaml", "-t", "json")
         self.assertEqual(status, 2)
         self.assertIn("POSTPROCESSORS and PROCESSORS have no value", err)
         for form in ("mermaid", "graph", "stack", "hop"):
             self.assertEqual(self.hop(self.folder / "tv.yaml", "-t", form)[0], 0)       # these can do without
-        status, _, err = self.hop(self.folder / "tv.hop", self.folder / "new.yaml")
+        status, _, err = self.hop(self.folder / "tv.stack", self.folder / "new.yaml")
         self.assertEqual(status, 0)
-        self.assertIn("tv.hop: warning: stack.env isn't there yet", err)
-        self.assertIn("tv.hop: warning: PROCESSORS has no value: stack.env has to give it one before deploying", err)
+        self.assertIn("tv.stack: warning: stack.env isn't there yet", err)
+        self.assertIn("tv.stack: warning: PROCESSORS has no value: stack.env has to give it one before deploying", err)
+
+    def test_in_a_hop_a_variable_without_a_value_is_an_error_at_its_line(self):
+        """Nothing is written, in any form."""
+        (self.folder / "stack.env").unlink()
+        for form in ("yaml", "stack", "json"):
+            status, _, err = self.hop(self.folder / "tv.hop", self.folder / f"new.{form}")
+            self.assertEqual(status, 2)
+            self.assertRegex(err, r"tv\.hop:\d+:\d+: error: <PROCESSORS> has no value: it isn't in stack\.env \(stack\.env isn't there\)")
+            self.assertFalse((self.folder / f"new.{form}").exists())
+        self.good("-", stdin=(self.folder / "tv.hop").read_text())          # down a pipe there's nowhere to look
 
     def test_what_a_stack_can_t_say_is_refused_and_the_file_is_fine(self):
         file = self.folder / "tv.yaml"

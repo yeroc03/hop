@@ -21,6 +21,7 @@ from helpers import HEAD, HOP, TESTS, compiled, examples, stack_text, to_yaml
 from hop import formats, mounts, yaml
 from hop.compose import ComposeFile
 from hop.language import HopError, compile_hop
+from hop.language.names import with_version
 from hop.language.printer import print_hop
 from hop.language.tokens import tokens
 from hop.templates import Setup, next_web_port
@@ -41,6 +42,10 @@ def errors(text: str) -> list[str]:
 
 def said(text: str, level: str) -> list[str]:
     return [f"{m.line}: {m.message}" for m in compiled(text).said if m.level == level]
+
+
+def said_unpinned(text: str) -> list[str]:
+    return [line for line in said(text, "warning") if "isn't pinned" in line]
 
 
 def hopper(text: str, name: str = "a") -> dict:
@@ -315,12 +320,6 @@ class ErrorTests(unittest.TestCase):
         self.assertError(HEAD + "#a = (@move)\n#b = (@move)\n$in > #a 2> $out 2| #b 2> $out\n",
                          "a hopper with 2| has no 2> of its own")
 
-    def test_a_required_variable_needs_a_value(self):
-        """Before deploying: a compose file is written without it."""
-        text = "stack s\n<NOPE>\n$r = <NOPE>\n$in = $r(in)\n#a = (@move)\n$in > #a\n"
-        self.assertEqual([m.message for m in formats.write(compiled(text), formats.COMPOSE)[1]],
-                         ["NOPE has no value: stack.env has to give it one before deploying"])
-
     def test_a_processor_s_folder_with_a_space_is_one_word(self):
         self.assertEqual(hopper(HEAD + '@mine = "/volume2/x/my code"\n#a = (@mine(--fast))\n$in > #a\n')["process"],
                          {"kind": "path", "location": "/volume2/x/my code", "arguments": ["--fast"]})
@@ -424,6 +423,108 @@ class EnvFilesTests(unittest.TestCase):
         self.assertIn("//   a reads a.env, and hop has the same env files for every hopper\n"
                       "//   b reads a.env, b.env, and hop has the same env files for every hopper\n", hop)
         self.assertEqual(to_yaml(hop, onto=file.text()), file.text())           # and the file keeps them
+
+
+class VariableTests(unittest.TestCase):
+    """A <NAME>: declared by var, or by being used. Its value is the env file's, else its default's, or it's an error."""
+
+    def setUp(self):
+        self.folder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.folder)
+        (self.folder / "stack.env").write_text("MOVIES=/volume2/movies\nEMPTY=\n")
+
+    def errors(self, *lines: str, more: dict | None = None) -> list[str]:
+        try:
+            formats.read("stack s\n" + "\n".join(lines) + "\n", "s.hop", self.folder, more=more)
+        except HopError as error:
+            return [mistake.said("s.hop") for mistake in error.errors]
+        return []
+
+    GRAPH = ("$in = $m(in)", "#a = (@move)", "$in > #a")
+
+    def test_used_it_needs_no_line_of_its_own(self):
+        self.assertEqual(self.errors("$m = <MOVIES>", *self.GRAPH), [])
+        used, declared = (to_yaml(HEAD.replace("$root = /volume2/x", root) + "#a = (@move)\n$in > #a\n")
+                          for root in ("$root = <X>", "var <X>\n$root = <X>"))
+        self.assertEqual(used, declared)
+        self.assertIn("HOPPER_INPUT: ${X:?}/_in", used)
+
+    def test_used_by_a_folder_it_s_a_variable_in_an_argument_too(self):
+        text = "stack s\n$m = <X>\n@t = /dev/t\n#a = (@t(${X}/fonts ${OTHER}))\n$m > #a\n"
+        self.assertIn("${X:?}/fonts $${OTHER}", to_yaml(text))
+
+    def test_var_declares_one_that_only_an_argument_uses(self):
+        text = "stack s\nvar <Q>\n$m = /volume2/x\n@t = /dev/t\n#a = (@t(--quality ${Q}))\n$m > #a\n"
+        self.assertIn("--quality ${Q:?}", to_yaml(text))
+        self.assertIn("--quality ${Q:-80}", to_yaml(text.replace("<Q>", "<Q> = 80")))
+
+    def test_before_a_default_var_can_be_left_out(self):
+        for name in ("pdf", "tv"):
+            text = (HOP / f"{name}.hop").read_text()
+            self.assertEqual(to_yaml(re.sub(r"(?m)^<", "var <", text)), to_yaml(text))
+
+    def test_with_no_value_anywhere_it_s_an_error_where_it_s_named(self):
+        for lines, at in (((("$m = <TV>",), "2:6")), (("$m = <EMPTY>",), "2:6"), (("$m = <MOVIES>", "var <TV>"), "3:5")):
+            with self.subTest(lines):
+                name = "EMPTY" if "EMPTY" in lines[0] else "TV"
+                self.assertEqual(self.errors(*lines, *self.GRAPH), [f"s.hop:{at}: error: <{name}> has no value: it isn't in stack.env, "
+                                                                    f"and has no default here (var <{name}> = ...)"])
+        self.assertEqual(self.errors("var <TV> = /volume2/tv", "$m = <TV>", *self.GRAPH), [])
+        self.assertEqual(self.errors("$m = <TV>", *self.GRAPH, more={"TV": "/volume2/tv"}), [])       # about to be in it
+        self.assertEqual(self.errors("env stack.env b.env", "$m = <TV>", *self.GRAPH), [
+            "s.hop:3:6: error: <TV> has no value: it isn't in stack.env or b.env (b.env isn't there), and has no default here (var <TV> = ...)"])
+
+    def test_a_file_about_to_be_written_isnt_missing(self):
+        text = "stack s\nenv stack.env new.env\n$m = <TV>\n" + "\n".join(self.GRAPH) + "\n"
+        found = formats.read(text, "s.hop", self.folder, more={"TV": "/volume2/tv"})
+        self.assertEqual((found.said, formats.write(found, formats.COMPOSE)[1]), ([], []))
+        self.assertNotIn("/volume2/tv", formats.write(found, formats.COMPOSE)[0])
+
+    def test_an_organization_is_only_needed_by_a_short_name(self):
+        def uses(source): return self.errors("$m = <MOVIES>", f"@f = {source}", "$in = $m(in)", "#a = (@f)", "$in > #a")
+        self.assertEqual(uses("filebot:v1"), ["s.hop:3:6: error: <PROCESSORS> has no value: it isn't in stack.env, and has no default here "
+                                              "(var <PROCESSORS> = ...). A short name needs it: it's the address of the organization the repository is in"])
+        self.assertEqual(uses("http://gitea.home.lan/hopper-processor/filebot:v1"), [])
+        self.assertEqual(uses("/volume1/dev/filebot"), [])
+        self.assertIn("<HOST> has no value", uses("https://${HOST}/me/filebot:v1")[0])
+
+    def test_by_itself_a_variable_says_nothing(self):
+        self.assertEqual(self.errors("<MOVIES>", "$m = <MOVIES>", *self.GRAPH), [
+            "s.hop:2:1: error: <MOVIES> by itself says nothing: write var <MOVIES>, or leave it out when a folder uses it ($share = <MOVIES>)"])
+
+    def test_what_var_isn_t_for(self):
+        for line, why in (("var", "2:1: error: var is followed by a variable: var <MOVIES>"), ("var movies", "2:5: error: var is followed by a variable"),
+                          ("var $m = /x", "2:5: error: var is followed by a variable"), ("var <A> <B>", "2:9: error: nothing goes after var <A>, not <B>"),
+                          ("var <A> =", "2:5: error: <A> = what?")):
+            with self.subTest(line):
+                self.assertIn(why, self.errors(line)[0])
+        self.assertIn("3:5: error: <A> is declared twice (first: line 2)", self.errors("var <A> = 1", "var <A>")[0])
+
+
+class VersionTests(unittest.TestCase):
+    """A version goes after a colon, in a short name and an address alike. hopper has it after an @."""
+
+    def test_an_address_with_a_version(self):
+        for said, hoppers in (("https://example.org/me/x:v1.0", "https://example.org/me/x@v1.0"),
+                              ("https://example.org/me/x.git:v1.0", "https://example.org/me/x.git@v1.0"),
+                              ("https://example.org/me/x.git@v1.0", "https://example.org/me/x.git@v1.0"),
+                              ("http://gitea.lan:3000/me/x:v1", "http://gitea.lan:3000/me/x@v1"),
+                              ("http://gitea.lan:3000/me/x", "http://gitea.lan:3000/me/x"), ("http://gitea.lan:3000", "http://gitea.lan:3000"),
+                              ("git@github.com:me/x.git:v1", "git@github.com:me/x.git@v1"), ("git@github.com:me/x.git", "git@github.com:me/x.git")):
+            with self.subTest(said):
+                self.assertEqual(with_version(said), hoppers)
+        text = HEAD + "@u = https://example.org/x:v2\n+p = https://example.org/y:v3\n#a = (@u +p)\n$in > #a\n"
+        self.assertEqual((hopper(text)["process"]["location"], hopper(text)["postprocess"][0]["location"]),
+                         ("https://example.org/x@v2", "https://example.org/y@v3"))
+        self.assertEqual(said_unpinned(text), [])
+
+    def test_printed_with_a_colon_and_compiled_back(self):
+        for address in ("https://example.org/x@v2", "http://gitea.lan:3000/me/x.git@v1", "http://gitea.lan:3000/me/x", "https://example.org/x@odd~ref"):
+            with self.subTest(address):
+                file = to_yaml(HEAD + f"@u = {address}\n#a = (@u)\n$in > #a\n")
+                hop = print_hop(yaml.read(file).design)
+                self.assertEqual(to_yaml(hop), file)
+                self.assertEqual("@v" in hop, False)
 
 
 class PreprocessorTests(unittest.TestCase):
@@ -607,13 +708,6 @@ class WritingTests(unittest.TestCase):
         text = HEAD + "<PROCESSORS> = https://example.org/p\n@f = filebot:v1.0\n#a = (@f)\n$in > #a\n"
         self.assertEqual(compiled(text).stack.design.variables, {"PROCESSORS": "https://example.org/p"})
         self.assertIn("HOPPER_PROCESS: ${PROCESSORS:-https://example.org/p}/filebot.git@v1.0\n", to_yaml(text))
-
-    def test_an_organization_the_env_file_doesnt_give(self):
-        with tempfile.TemporaryDirectory() as folder:
-            (Path(folder) / "stack.env").write_text("PUID=1026\nPGID=100\n")
-            said = formats.write(compiled(HEAD + "+p = print:v1\n#a = (@move +p)\n$in > #a\n", Path(folder)), formats.COMPOSE)[1]
-        self.assertEqual([m.message for m in said], ["POSTPROCESSORS has no value: stack.env has to give it one before deploying, "
-                                                     "the address of the organization they're in"])
 
     def test_code_inside_a_mounted_share_needs_no_mount_of_its_own(self):
         text = HEAD + "+stash = /volume2/x/_steps/stash.py\n#a = (@move(*) +stash(/data))\n$in > #a > $out\n"

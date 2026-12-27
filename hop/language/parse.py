@@ -8,7 +8,8 @@ follows:
                                                    written name, env environment)
     X = ...                                        a declaration; the sigil left
                                                    of = says what the right is
-    <NAME>                                         a required stack variable
+    var <NAME>, var <NAME> = ...                   a stack variable declared, whose value can be outside the file: in
+                                                   the env file (var can be left out before an =)
     anything else                                  a graph line
 
 A graph line is read left to right, as | reads: a folder before the first
@@ -29,7 +30,7 @@ from .mistakes import HopError, error_at
 from .tokens import NAMED, SIGILS, Token
 
 # Each keyword, and the Statement method that reads it: two have a second spelling.
-KEYWORDS = {"stack": "stack", "name": "stack", "env": "env", "environment": "env", "default": "default"}
+KEYWORDS = {"stack": "stack", "name": "stack", "env": "env", "environment": "env", "default": "default", "var": "var"}
 SETTING = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
 FILE_NAME = re.compile(r"[\w./][\w ./+@-]*")         # an env file's, which means nothing else in YAML
 REDIRECTIONS = ("fill", "aside")            # > and 2>, to a folder
@@ -71,7 +72,7 @@ class Assembly:
 class Declaration:
     """name = value. The value is a Call (binding), an Assembly (a hopper), a
     word or a variable token (a root, a processor's source, a default), or None
-    (<NAME> alone: a required variable)."""
+    (var <NAME>: the env file has its value)."""
     name: Token
     value: Call | Assembly | Token | None
 
@@ -188,7 +189,8 @@ class Statement:
         elif len(self.tokens) > 1 and self.tokens[1].kind == "equals":
             self.declaration()
         elif first.kind == "variable" and len(self.tokens) == 1:
-            self.program.declarations.append(Declaration(first, None))
+            raise error_at(f"{first.raw} by itself says nothing: write var {first.raw}, or leave it out when a folder uses it "
+                           f"($share = {first.raw})", first)
         else:
             self.graph_line()
 
@@ -237,6 +239,19 @@ class Statement:
             self.program.defaults[kind] = folder
 
     # -- declarations ---------------------------------------------------------------------------
+
+    def var(self) -> None:
+        """var <NAME>, with a default or without. It's the one thing that can be declared and not defined: its value
+        can be in the env file."""
+        first = self.take()
+        if self.peek() is None or self.peek().kind != "variable":
+            raise error_at("var is followed by a variable: var <MOVIES>", self.peek() or first)
+        if self.peek(1) is not None and self.peek(1).kind == "equals":
+            self.declaration()
+            return
+        name = self.take()
+        self.nothing_more(f"var {name.raw}")
+        self.program.declarations.append(Declaration(name, None))
 
     def declaration(self) -> None:
         name = self.take()

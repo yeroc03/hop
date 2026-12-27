@@ -109,11 +109,13 @@ A hopper's name is who it is: its history and its data are kept under it. So hop
 |---|---|
 | `@filebot = filebot:v1.0` | the repository `filebot` of your processors' organization, at the tag `v1.0` |
 | `@filebot = filebot` | the same, at whatever its default branch holds. It works, with a warning |
-| `@mine = https://example.org/me/mine.git@v2` | any repository, by its address |
+| `@mine = https://example.org/me/mine:v2` | any repository, by its address, at a tag |
 | `@mine = /volume1/dev/mine` | a folder on the NAS |
 
 Steps are declared the same way: `+print = print:v1`. The organizations are two variables, `PROCESSORS`
-and `POSTPROCESSORS`, whose values are in the env file.
+and `POSTPROCESSORS`, whose values are in the env file. A short name needs its organization's; an address or a folder doesn't.
+
+A version goes after a colon everywhere. (hopper's own way, `mine.git@v2`, works in an address too.)
 
 hopper's own are there already:
 
@@ -263,15 +265,30 @@ default ^patient > $sorted 2> $unsorted
 
 ## Variables and secrets
 
-A variable is for what differs from one place to another:
+A variable is for what differs from one place to another. Its value is in the env file, and using it is enough:
 
 ```text
-<MOVIES> = /volume2/movies            // what it is, unless the env file says otherwise
-<INBOX>                               // the env file has to say
+$movies = <MOVIES>
 ```
 
-Values are in the env file. **A secret is only ever there**: hoppers get everything in it, so a `.hop`
-needn't mention one.
+With no value anywhere it's an error, and nothing is written. (Read from a pipe, there's no folder to find an env file in, so hop
+can't tell.)
+
+`var` declares one, with a default or without:
+
+```text
+var <MOVIES> = /volume2/movies        // what it is, unless the env file says otherwise
+var <INBOX>                           // the env file has to say
+```
+
+Before an `=`, `var` can be left out: `<MOVIES> = /volume2/movies`. Everything else in a `.hop` is declared by saying what it
+is. A variable is the one thing that can be defined somewhere else, in the env file, which is why it has a word.
+
+A list of them at the top says what the stack needs from outside, with room for why. Only a name that nothing but an argument uses has
+to be in it.
+
+**A secret is only ever in the env file**: hoppers get everything in it, so a `.hop` needn't mention one. `var <FILEBOT_LICENSE>`
+says it has to be there.
 
 In an argument, or in a setting of the hopper's own (`FONTS=${MOVIES}/fonts`), a declared name is written as `${MOVIES}`:
 `@tool(--fonts ${MOVIES}/fonts)`. Any other `$` there is text, so a shell command keeps its own.
@@ -313,7 +330,7 @@ compile (`hop tv.hop tv.yaml --web-ui`). hopper-yard always puts it in.
 
 | | Is | Then |
 |---|---|---|
-| **error** | it can't be read: a name nobody declared, a parenthesis never closed | nothing is written |
+| **error** | it can't be read: a name nobody declared, a variable with no value, a parenthesis never closed | nothing is written |
 | **problem** | it reads, but it won't work: two hoppers watching one folder | it's written, and hopper-yard won't deploy it |
 | **warning** | probably not what you meant: a glob that an earlier one always beats | |
 | **note** | worth knowing | |
