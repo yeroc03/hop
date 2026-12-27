@@ -81,8 +81,13 @@ class Designer:
         found = {"name": plan.name, "input": self.input(plan), "output": self.output(plan),
                  "unprocessed": self.unprocessed(plan), "workspace": self.workspace(plan), "preprocess": limits["preprocess"],
                  "process": {**self.process(plan), **limits["process"]}, "postprocess": steps,
-                 "environment": limits["environment"], "docker": {"env_file": self.names.env} if self.names.env else None}
+                 "environment": limits["environment"], "docker": self.docker()}
         return {key: value for key, value in found.items() if value}
+
+    def docker(self) -> dict[str, Any] | None:
+        """The env files its container reads: a name, or a list of several."""
+        files = self.names.env
+        return {"env_file": files[0] if len(files) == 1 else files} if files else None
 
     def check(self, plan: Plan, item: dict[str, Any]) -> None:
         try:

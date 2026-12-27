@@ -87,18 +87,18 @@ def read(text: str, file: str = "", folder: Path | None = None, env_file: Path |
     if form == HOP:
         compiled = compile_hop(text, find_processor)
         stack = Stack.of(compiled.design, folder, env_file)
-        return Read(stack, form, text, compiled.wrong(stack.env.all()), looked)
+        return Read(stack, form, text, compiled.wrong(stack.env.all_values()), looked)
     said, mounts = [], []
     if form == COMPOSE:
         found = yaml.read(text)
         stack, said = Stack.of(found.design, folder, env_file), found.said
-        mounts = yaml.mount_problems(found, stack.env.all())
+        mounts = yaml.mount_problems(found, stack.env.all_values())
     elif form == GRAPH:
         found = graph.read(text)
         designed = graph.to_design(found)
         design.write(designed)                                  # raises for one that isn't a stack
         stack = Stack.of(designed, folder, env_file)
-        graph.check(found, stack.env.all())
+        graph.check(found, stack.env.all_values())
     else:
         designed = design.read(text) if form == STACK else as_designed(design_in_json(text))
         stack = Stack.of(designed, folder, env_file)
@@ -150,7 +150,7 @@ def changed_in(stack: Stack, form: str, text: str) -> tuple[Stack, list[Mistake]
         return stack, []
     there = replace(stack, design=yaml.read(text).design)
     was = as_a_hop_says(there.design) if form == HOP else as_a_json_says(there)
-    merged, said = merge(there.design, was, stack.design, stack.env.all())
+    merged, said = merge(there.design, was, stack.design, stack.env.all_values())
     return replace(stack, design=merged), said
 
 
@@ -191,7 +191,7 @@ def to_be_deployed(stack: Stack) -> list[Mistake]:
     said = [Mistake("warning", f"{file} isn't there yet: the hoppers read PUID and PGID from it, and compose needs it before deploying")
             for file in gone]
     organizations = (blueprint.PROCESSORS, blueprint.POSTPROCESSORS)
-    return said + [Mistake("warning", f"{name} has no value: {files[0]} has to give it one before deploying"
+    return said + [Mistake("warning", f"{name} has no value: {' or '.join(files)} has to give it one before deploying"
                                       + (", the address of the organization they're in" if name in organizations else ""))
                    for name in stack.missing()]
 
@@ -202,9 +202,9 @@ def left_out_of_json(stack: Stack) -> list[Mistake]:
     said, found = stack.to_stack(), {}
     for hopper in stack.design.hoppers:
         files = env_files_of(hopper.get("docker", {}))
-        for name in stack.env.gives(files):
+        for name in stack.env.for_container(files):
             if name not in KNOWN and not name.startswith("HOPPER_") and f'"{name}"' not in said and f"${{{name}}}" not in said:
-                found.setdefault(files[0], {})[name] = None
+                found.setdefault(", ".join(files), {})[name] = None
     return [Mistake("note", f"the JSON leaves {', '.join(more)} to {file}") for file, more in found.items()]
 
 
@@ -212,5 +212,5 @@ def left_to_the_env_file(stack: Stack) -> list[Mistake]:
     """What hopper reads from a stack's env file (PUID, TZ, APPRISE_URLS ...) and the hoppers here
     say themselves: a .hop leaves it to the env file."""
     names = {name: None for hopper in stack.design.hoppers for name in hopper.get("environment", {})
-             if name in KNOWN and name not in stack.env.gives(env_files_of(hopper.get("docker", {})))}
+             if name in KNOWN and name not in stack.env.for_container(env_files_of(hopper.get("docker", {})))}
     return [Mistake("note", f"{', '.join(names)}: a .hop leaves these to the stack's env file, so put them there")] if names else []

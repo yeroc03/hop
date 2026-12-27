@@ -237,7 +237,7 @@ class StackTests(unittest.TestCase):
 
     def test_an_env_files_values_are_never_shown(self):
         stack = Stack.open(self.folder / "pdf.stack")
-        self.assertEqual(stack.env.all()["TOKEN"], "hush")
+        self.assertEqual(stack.env.all_values()["TOKEN"], "hush")
         self.assertNotIn("hush", repr(stack) + str(stack) + stack.to_stack() + stack.to_json())
 
 

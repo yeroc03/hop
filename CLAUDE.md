@@ -51,8 +51,8 @@ hop/
   formats.py    the forms: FORMATS, format_of (a file's name), looks_like (a text); read (anything -> Read), write (Read -> a
                 form, onto the text of the file that's there), and what a form has no room for
   stack.py      Stack: a stack in hand, a .stack (hopper.spec.design's Design) and its env files; open, only, to_yaml ...
-  env.py        Env: the env files around a stack, what they fill in and what they give a hopper, fit to be written down;
-                read_values
+  env.py        Env: the env files around a stack, in their order (in_order: the last wins). all_values fills in ${NAMES},
+                for_container is what a hopper is given, for_json that, fit to be written down; read_values
   yaml.py       a compose file read into a .stack and a .stack written into one, by one table (its docstring has it). read
                 -> Found: the design, and what only the file says (services, shares, data folders, the web UI); wrong (hopper
                 would refuse it) and unsayable (a .stack has no way to say it; the file is right). typed: a hopper's

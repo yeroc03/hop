@@ -531,13 +531,13 @@ class Writer:
             self.compose.remove_volume(service, 1)
         for share in mounts(item, self.wanted.variables):
             self.compose.add_volume(service, self.mount(share))
-        written = {key: docker[key] for key in ("image", "data", "env_file") if isinstance(docker.get(key), str)}
+        written = {key: docker[key] for key in ("image", "data", "env_file") if isinstance(docker.get(key), (str, list))}
         self.container(service, written, docker)
 
     def set_up_for(self, docker: Item) -> Setup:
         """The setup, with what a hopper's item says of its container."""
         said = {"image": docker.get("image"), "hoppers_folder": docker.get("data"), "env_file": docker.get("env_file")}
-        return templates.with_images(self.setup, {key: self.whole(value) for key, value in said.items() if isinstance(value, str)})
+        return templates.with_images(self.setup, {key: self.whole(value) for key, value in said.items() if isinstance(value, (str, list))})
 
     # -- words ---------------------------------------------------------------------------------------
 
