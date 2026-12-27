@@ -1,5 +1,18 @@
 # Changes
 
+## 0.6.0
+
+- **A stack can have several env files**: `env common.env media.env`, or an `env` line for each. Every hopper reads them all, and
+  so does the stack's web page. The last one wins, as in a compose file's `env_file:` ([where a value comes
+  from](docs/language.md#where-a-value-comes-from)).
+- With several env files (a compose file could have them already), which one's value filled in a folder was chance, and
+  could be another each time hop ran. It's the last one's.
+- A later env file can use what an earlier one says (`BOOKS=${SHARE}/books`), as in compose.
+- A `.hop` made of a compose file with several env files has them on its `env` line. It had none, and nothing said so.
+  Where hoppers read different ones, a comment at the end says which.
+- For Python: `Env`'s methods say what they give. `from_folder`, `from_file`, `all_values`, `for_container` and `for_json` were
+  `beside`, `of_file`, `all`, `gives` and `gives_a_hopper`. `fills` is gone. `env.in_order` is the order they're read in.
+
 ## 0.5.0
 
 - **A `.graph` can be read** ([the graph](docs/formats.md#the-graph)): `hop media.graph media.stack`, or into a compose file.

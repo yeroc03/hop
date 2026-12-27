@@ -3,7 +3,8 @@
 Each statement is one logical line, and its first tokens say which grammar it
 follows:
 
-    stack NAME / env FILE / default ^p > $f 2> $g  a keyword (stack is also
+    stack NAME / env FILE ... / default ^p > $f 2> $g
+                                                   a keyword (stack is also
                                                    written name, env environment)
     X = ...                                        a declaration; the sigil left
                                                    of = says what the right is
@@ -93,7 +94,7 @@ class Link:
 @dataclass
 class Program:
     stack: Token | None = None
-    env: Token | None = None
+    env: list[Token] = field(default_factory=list)      # the env files, the last one winning
     declarations: list[Declaration] = field(default_factory=list)
     defaults: dict[str, Token] = field(default_factory=dict)    # "fill", "aside" -> folder
     default_preprocessor: Call | None = None
@@ -204,13 +205,16 @@ class Statement:
 
     def env(self) -> None:
         first = self.take()
-        if self.program.env is not None:
-            raise error_at(f"the env file is already {self.program.env.text}", first)
-        file = self.expect(("word",), f"{first.text} is followed by the env file's name (stack.env)")
-        if not FILE_NAME.fullmatch(file.text):
-            raise error_at(f"{file.raw} can't be an env file's name: letters, digits, spaces and . / _ - + @", file)
-        self.program.env = file
-        self.nothing_more("the env file's name")
+        if self.done():
+            raise error_at(f"{first.text} is followed by the env file's name (stack.env), or several", first)
+        while not self.done():
+            check_comment_space(self.peek())
+            file = self.expect(("word",), f"only env files' names go after {first.text}, with a space between them")
+            if not FILE_NAME.fullmatch(file.text):
+                raise error_at(f"{file.raw} can't be an env file's name: letters, digits, spaces and . / _ - + @", file)
+            if any(file.text == other.text for other in self.program.env):
+                raise error_at(f"{file.raw} is there twice: once says where it goes, and the last file wins", file)
+            self.program.env.append(file)
 
     def default(self) -> None:
         first = self.take()

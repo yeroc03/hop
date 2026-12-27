@@ -436,6 +436,8 @@ class Writer:
         if web_ui and not any(is_web_ui(self.compose, service) for service in self.compose.service_names()):
             docker = next((item["docker"] for item in self.wanted.hoppers if item.get("docker")), {})
             self.compose.add_service("web-ui", templates.web_ui(self.wanted.name, self.set_up_for(docker)))
+            if isinstance(docker.get("env_file"), list):
+                self.compose.set_key("web-ui", "env_file", self.whole(docker["env_file"]))
         for item in self.wanted.hoppers:
             if item["name"] in was:
                 self.change(self.service[item["name"]], was[item["name"]], item)

@@ -5,17 +5,23 @@ file it compiles to (written by the compiler, read through by hand). Being in
 stacks/, those files are also round-tripped and given to docker compose by
 the other tests, like every test stack.
 """
+import json
+import os
 import random
 import re
+import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-from helpers import HEAD, HOP, compiled, examples, stack_text, to_yaml
+from helpers import HEAD, HOP, TESTS, compiled, examples, stack_text, to_yaml
 
 from hop import formats, mounts, yaml
 from hop.compose import ComposeFile
 from hop.language import HopError, compile_hop
+from hop.language.printer import print_hop
 from hop.language.tokens import tokens
 from hop.templates import next_web_port
 from hopper import config
@@ -344,6 +350,77 @@ class ErrorTests(unittest.TestCase):
                 self.assertEqual(hopper(HEAD + f"env {name}\n#a = (@move)\n$in > #a\n")["docker"]["env_file"], name.strip('"'))
 
 
+class EnvFilesTests(unittest.TestCase):
+    """A stack with several env files: each hopper reads them all, and the last one wins, as in compose."""
+
+    STACK = HEAD.replace("$root = /volume2/x", "<X> = /volume2/x\n$root = <X>") + "ENV\n#a = (@move)\n#b = (@move)\n$in > #a | #b > $out\n"
+
+    def setUp(self):
+        self.folder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.folder)
+
+    def files(self, **said: str) -> None:
+        for name, text in said.items():
+            (self.folder / f"{name}.env").write_text(text)
+
+    def test_on_one_line_or_several(self):
+        for lines in ("env a.env b.env", "env a.env\nenv b.env", "environment a.env\nenv b.env"):
+            with self.subTest(lines):
+                text = self.STACK.replace("ENV", lines)
+                self.assertEqual(hopper(text)["docker"], {"env_file": ["a.env", "b.env"]})
+                file = ComposeFile(to_yaml(text))
+                self.assertEqual([file.env_files(name) for name in "ab"], [["a.env", "b.env"]] * 2)
+        self.assertEqual(hopper(self.STACK.replace("ENV", "env a.env"))["docker"], {"env_file": "a.env"})
+
+    def test_the_web_page_reads_them_too(self):
+        self.assertEqual(ComposeFile(to_yaml(self.STACK.replace("ENV", "env a.env b.env"), web_ui=True)).env_files("web-ui"), ["a.env", "b.env"])
+
+    def test_the_last_one_wins_every_time(self):
+        """Which one did was chance: they went through a set, whose order is another in every process."""
+        self.files(a="X=/volume2/a\n", b="X=/volume2/b\n")
+        for files, share in (("a.env b.env", "b"), ("b.env a.env", "a")):
+            (self.folder / "s.hop").write_text(self.STACK.replace("ENV", f"env {files}"))
+            for seed in "0123456":
+                with self.subTest(files, seed=seed):
+                    done = subprocess.run([sys.executable, "-m", "hop", str(self.folder / "s.hop"), "-t", "json"], capture_output=True, text=True,
+                                          cwd=TESTS.parent, env={**os.environ, "PYTHONHASHSEED": seed})
+                    self.assertEqual(json.loads(done.stdout)["hoppers"][0]["input"], f"/volume2/{share}/_in", done.stderr)
+
+    def test_the_folder_s_own_env_file_comes_first_unless_it_s_named(self):
+        (self.folder / ".env").write_text("X=/volume2/dot\n")
+        self.files(a="X=/volume2/a\n")
+        for line, share in (("env a.env", "a"), ("env .env a.env", "a"), ("env a.env .env", "dot"), ("env b.env", "dot")):
+            with self.subTest(line):
+                stack = compiled(self.STACK.replace("ENV", line), self.folder).stack
+                self.assertEqual(stack.env.all_values()["X"], f"/volume2/{share}")
+
+    def test_a_later_one_can_use_what_an_earlier_one_says(self):
+        self.files(a="SHARE=/volume7\n", b="X=${SHARE}/x\n")
+        self.assertEqual(compiled(self.STACK.replace("ENV", "env a.env b.env"), self.folder).stack.env.all_values()["X"], "/volume7/x")
+
+    def test_what_isnt_an_env_file_s_name(self):
+        for line, why in (("env a.env a.env", "2:11: a.env is there twice"), ("env a.env\nenv a.env", "3:5: a.env is there twice"),
+                          ("env a.env, b.env", "2:10: only env files' names go after env, with a space between them"),
+                          ("env a.env //note", "2:11: a comment is // and a space")):
+            with self.subTest(line):
+                self.assertIn(why, errors(f"stack s\n{line}\n")[0])
+
+    def test_printed_and_compiled_back(self):
+        file = to_yaml(self.STACK.replace("ENV", 'env a.env "my b.env"'))
+        hop = print_hop(yaml.read(file).design)
+        self.assertIn('\nenv   a.env "my b.env"\n', hop)
+        self.assertEqual(to_yaml(hop), file)
+
+    def test_hoppers_that_read_different_ones_are_named(self):
+        file = ComposeFile(to_yaml(self.STACK.replace("ENV", "env a.env")))
+        file.set_key("b", "env_file", ["a.env", "b.env"])
+        hop = print_hop(yaml.read(file.text()).design)
+        self.assertNotIn("\nenv ", hop)
+        self.assertIn("//   a reads a.env, and hop has the same env files for every hopper\n"
+                      "//   b reads a.env, b.env, and hop has the same env files for every hopper\n", hop)
+        self.assertEqual(to_yaml(hop, onto=file.text()), file.text())           # and the file keeps them
+
+
 class PreprocessorTests(unittest.TestCase):
     """^: hopper's own preprocessor, its parameters as hopper's settings."""
 
@@ -425,13 +502,12 @@ class SpellingTests(unittest.TestCase):
 
     def test_two_spellings_are_still_one_of_each(self):
         self.assertIn("2:1: a .hop file is one stack: it's already called a", errors("stack a\nname b\n"))
-        self.assertIn("3:1: the env file is already x.env", errors("name a\nenv x.env\nenvironment y.env\n"))
         self.assertIn("6:16: the stack's default 1> is already $out",
                       errors(HEAD + "#a = (@move)\ndefault > $out 1> $in\n$in > #a\n"))
 
     def test_errors_use_the_word_that_was_written(self):
         self.assertIn("1:1: name is followed by the stack's name", errors("name\n"))
-        self.assertIn("2:1: environment is followed by the env file's name (stack.env)",
+        self.assertIn("2:1: environment is followed by the env file's name (stack.env), or several",
                       errors("name a\nenvironment\n"))
 
     def test_a_file_called_1_is_a_glob_with_a_space_or_quotes(self):

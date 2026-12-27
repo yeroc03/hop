@@ -13,6 +13,7 @@ everything that can be worked out: containers, mounts, the folders between two h
 - [Sorting and splitting](#sorting-and-splitting)
 - [Defaults](#defaults)
 - [Variables and secrets](#variables-and-secrets)
+- [Where a value comes from](#where-a-value-comes-from)
 - [What you never write](#what-you-never-write)
 - [When something's wrong](#when-somethings-wrong)
 
@@ -43,7 +44,7 @@ It reads: a stack called `letters`. Its one hopper, `#envelope`, watches `letter
 A file has three parts, and this order reads best, though only the first line has a fixed place:
 
 1. **the header**: `stack` and the stack's name, first of all. Then `env` and the env file its
-   containers read, if it isn't `stack.env`. (`name` and `environment` are the same two words.)
+   containers read, if it isn't `stack.env`; [it can be several](#where-a-value-comes-from). (`name` and `environment` are the same two words.)
 2. **the declarations**: `something = what it is`, in any order.
 3. **the graph**: arrows between names.
 
@@ -274,6 +275,33 @@ needn't mention one.
 
 In an argument, or in a setting of the hopper's own (`FONTS=${MOVIES}/fonts`), a declared name is written as `${MOVIES}`:
 `@tool(--fonts ${MOVIES}/fonts)`. Any other `$` there is text, so a shell command keeps its own.
+
+## Where a value comes from
+
+| Written in | Seen by |
+|---|---|
+| an env file on the `env` line (`stack.env` when there's none) | every hopper in the stack, and what it runs |
+| `NAME=value` in a hopper's parentheses | that hopper, and what it runs |
+
+**The nearest one wins**: a hopper's own is over the env file's. A default in the `.hop`, `<MOVIES> = /volume2/movies`, is
+for when no env file says.
+
+A stack can have several env files, on one line or on several:
+
+```text
+env common.env media.env        // or: env common.env
+                                //     env media.env
+```
+
+Every hopper reads them all, and **the last one wins**, so what many stacks share goes first (`PUID`, `TZ`) and what's this
+one's own goes after it. Their order is the one thing here that counts: other declarations can be moved about.
+
+Docker Compose has a file of its own, `.env`, for every stack in its folder. It fills in `<NAMES>` when no other env file does,
+but the hoppers don't get what's in it, unless it's on the `env` line: `env .env stack.env`.
+
+Run by hand, `docker compose` wants the same files in the same order: `--env-file common.env --env-file media.env`.
+
+What's inside `@filebot(...)` is none of these: it's an argument, and only that program gets it.
 
 ## What you never write
 

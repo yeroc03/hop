@@ -16,49 +16,60 @@ from hopper.spec import settings
 from . import blueprint
 from .variables import read_env
 
-DOT_ENV = ".env"                                    # fills in variables; no container reads it
+DOT_ENV = ".env"                                    # the folder's own, which compose reads unasked
 KNOWN = tuple(name for name, *_ in blueprint.CONTAINER_VARIABLES if name != "YARD_URL")     # all a hopper reads there
+
+
+def in_order(wanted: Iterable[str]) -> list[str]:
+    """The env files that fill in a stack's ${NAMES}, the last one winning: those its containers read, in their
+    order, and before them the folder's own .env, unless it's one of them."""
+    names = list(dict.fromkeys(wanted))
+    return names if DOT_ENV in names else [DOT_ENV, *names]
 
 
 @dataclass(frozen=True)
 class Env:
-    """What the env files say, each by the name the stack has for it. Never printed: not even by repr."""
+    """What the env files say, each by the name the stack has for it, in the order they're read. Never printed: not
+    even by repr."""
     files: Mapping[str, Mapping[str, str]] = field(default_factory=dict, repr=False)
     instead: Mapping[str, str] | None = field(default=None, repr=False)     # one file given in place of them all
 
     @classmethod
-    def beside(cls, folder: Path, wanted: Iterable[str]) -> Env:
-        """The ones in the stack's own folder: compose's .env, and the ones its containers read."""
-        return cls({name: read_values([folder / name]) for name in {DOT_ENV, *wanted} if (folder / name).is_file()})
+    def from_folder(cls, folder: Path, wanted: Iterable[str]) -> Env:
+        """The ones in the stack's own folder. Each can use the values of the ones before it, as in compose."""
+        files, before = {}, {}
+        for name in in_order(wanted):
+            if (folder / name).is_file():
+                files[name] = read_values([folder / name], before)
+                before |= files[name]
+        return cls(files)
 
     @classmethod
-    def of_file(cls, path: Path) -> Env:
+    def from_file(cls, path: Path) -> Env:
         """One file for all of them."""
         return cls(instead=read_values([path]))
 
-    def gives(self, wanted: list[str]) -> dict[str, str]:
+    def all_values(self) -> dict[str, str]:
+        """What fills in the stack's ${NAMES}."""
+        if self.instead is not None:
+            return dict(self.instead)
+        return {name: value for values in self.files.values() for name, value in values.items()}
+
+    def for_container(self, wanted: list[str]) -> dict[str, str]:
         """What a container reading these env files is given."""
         if self.instead is not None:
             return dict(self.instead) if wanted else {}
         return {name: value for file in wanted for name, value in self.files.get(file, {}).items()}
 
-    def gives_a_hopper(self, wanted: list[str]) -> dict[str, str]:
+    def for_json(self, wanted: list[str]) -> dict[str, str]:
         """What a hopper reading these takes from them, fit to be written down."""
         found = {}
-        for name, value in self.gives(wanted).items():
+        for name, value in self.for_container(wanted).items():
             if is_a_setting(name) or name in settings.NO_SECRET:
                 found[name] = value
             elif name in KNOWN and value.strip():
                 found[name] = f"${{{name}}}"
         return found
-
-    def fills(self, wanted: list[str]) -> dict[str, str]:
-        """What compose fills ${NAMES} in with, for a service reading these."""
-        return {**self.files.get(DOT_ENV, {}), **(self.instead or {}), **self.gives(wanted)}
-
-    def all(self) -> dict[str, str]:
-        """Everything in them."""
-        return self.fills([name for name in self.files if name != DOT_ENV])
 
 
 def is_a_setting(name: str) -> bool:
@@ -66,13 +77,16 @@ def is_a_setting(name: str) -> bool:
     return name.startswith("HOPPER_") and name not in settings.SECRETS
 
 
-def read_values(paths: Iterable[Path]) -> dict[str, str]:
+def read_values(paths: Iterable[Path], before: Mapping[str, str] | None = None) -> dict[str, str]:
     """NAME=value from env files, later files winning, as compose takes
-    several --env-file. A file that isn't there says nothing."""
-    values: dict[str, str] = {}
+    several --env-file. A file that isn't there says nothing. before is what
+    was read already, for a value written with it."""
+    known, values = dict(before or {}), {}
     for path in paths:
         try:
-            values |= read_env(path.read_text(errors="replace"), values)
+            found = read_env(path.read_text(errors="replace"), known)
         except OSError:
             continue
+        known |= found
+        values |= found
     return values

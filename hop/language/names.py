@@ -115,7 +115,7 @@ class Hopper:
 @dataclass
 class Names:
     stack: str
-    env: str | None
+    env: list[str]              # the env files, the last one winning
     variables: dict[str, Variable]
     folders: dict[str, Folder]
     processors: dict[str, Processor]
@@ -178,7 +178,7 @@ class Resolver:
         default_settings = self.keep_going(self.tuned, default) if default is not None else None
         if self.errors:
             raise HopError(self.errors)
-        return Names(stack.text, self.program.env.text if self.program.env else None,
+        return Names(stack.text, [file.text for file in self.program.env],
                      self.variables, self.folders, self.processors, hoppers, default_settings, self.steps)
 
     def collect(self, declaration: Declaration) -> None:

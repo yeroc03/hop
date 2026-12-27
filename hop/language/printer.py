@@ -25,7 +25,6 @@ stack, env, > and | are the ones printed.
 """
 from __future__ import annotations
 
-import json
 import re
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
@@ -160,10 +159,9 @@ class Printer:
             self.folder(loose)
         out = [f"// {self.stack.name or 'stack'}, as hop" + (f": printed from {file}" if file else "")]
         out.append(f"stack {self.stack.name or UNNAMED}")
-        files = {json.dumps(item["docker"]["env_file"]) for item in self.stack.hoppers if item.get("docker", {}).get("env_file")}
-        env = json.loads(files.pop()) if len(files) == 1 else None
-        if isinstance(env, str):
-            out.append(f"env   {quote(env)}")
+        files = self.env_files()
+        if files:
+            out.append(f"env   {' '.join(map(quote, files))}")
         folders_ = [f"${name} = " + (f"<{path[2:-1]}>" if design.VARIABLE.fullmatch(path) else quote(doubled(path))) for path, name in self.roots.items()]
         folders_ += [f"${name} = {value}" for name, value in self.declared_folders]
         code = [f"@{name} = {source_as_hop(source, blueprint.PROCESSORS)}" for source, name in self.processors.items()]
@@ -177,6 +175,18 @@ class Printer:
             out += ["", "// not said in hop:"]
             out += [f"//   {line}" for line in self.unsaid]
         return "\n".join(out) + "\n"
+
+    def env_files(self) -> list[str]:
+        """The env files the hoppers read. hop has them for the whole stack: hoppers that read others are named."""
+        read: dict[tuple[str, ...], list[str]] = {}
+        for item in self.stack.hoppers:
+            files = item.get("docker", {}).get("env_file")
+            if files:
+                read.setdefault((files,) if isinstance(files, str) else tuple(files), []).append(item["name"])
+        if len(read) > 1:
+            self.unsaid += [f"{', '.join(names)} read{'s' if len(names) == 1 else ''} {', '.join(files)}, and hop has the "
+                            "same env files for every hopper" for files, names in read.items()]
+        return list(next(iter(read))) if len(read) == 1 else []
 
     def variables(self, printed: str) -> list[str]:
         """The variables that what's printed names, the shares' first. An organization's (PROCESSORS) is only

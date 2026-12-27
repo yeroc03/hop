@@ -49,8 +49,8 @@ class Stack:
     def of(cls, design: Design, folder: Path | None = None, env_file: Path | None = None) -> Stack:
         """A design with its values: env_file's, or those of the env files in its folder."""
         if env_file is not None:
-            return cls(design, Env.of_file(env_file))
-        return cls(design, Env.beside(folder, env_files_in(design)) if folder else Env())
+            return cls(design, Env.from_file(env_file))
+        return cls(design, Env.from_folder(folder, env_files_in(design)) if folder else Env())
 
     @property
     def name(self) -> str:
@@ -74,15 +74,15 @@ class Stack:
 
     def graph(self) -> graph.Graph:
         """How its hoppers join (hopper.spec.graph)."""
-        return graph.to_graph(self.design, self.env.all())
+        return graph.to_graph(self.design, self.env.all_values())
 
     def problems(self) -> list[rules.Problem]:
         """What's wrong with it, by the rules of a stack."""
-        return rules.check(self.design, self.env.all())
+        return rules.check(self.design, self.env.all_values())
 
     def missing(self) -> list[str]:
         """The variables nothing gives a value."""
-        return [name for name, value in design.known_values(self.design, self.env.all()).items() if value is None]
+        return [name for name, value in design.known_values(self.design, self.env.all_values()).items() if value is None]
 
     # -- the forms ------------------------------------------------------------------------------------
 
@@ -93,12 +93,12 @@ class Stack:
     def to_json(self) -> str:
         """The text of a .json: nothing left to fill in, and what the env file gives each hopper in it.
         Raises ContractError when a variable has no value, or a hopper isn't finished."""
-        found = design.resolve(self.design, self.env.all())
+        found = design.resolve(self.design, self.env.all_values())
         return resolved.write(Resolved(self.name, tuple(map(self.with_env, found.hoppers))))
 
     def with_env(self, hopper: Hopper) -> Hopper:
         """A hopper with what its env file gives it (PUID, ${APPRISE_URLS} ...), under what it says itself."""
-        given = self.env.gives_a_hopper(env_files_of(hopper.docker))
+        given = self.env.for_json(env_files_of(hopper.docker))
         return replace(hopper, settings={**given, **hopper.settings})
 
     def to_yaml(self, **how: Any) -> str:
