@@ -474,6 +474,12 @@ class VariableTests(unittest.TestCase):
         self.assertEqual(self.errors("env stack.env b.env", "$m = <TV>", *self.GRAPH), [
             "s.hop:3:6: error: <TV> has no value: it isn't in stack.env or b.env (b.env isn't there), and has no default here (var <TV> = ...)"])
 
+    def test_a_file_about_to_be_written_isnt_missing(self):
+        text = "stack s\nenv stack.env new.env\n$m = <TV>\n" + "\n".join(self.GRAPH) + "\n"
+        found = formats.read(text, "s.hop", self.folder, more={"TV": "/volume2/tv"})
+        self.assertEqual((found.said, formats.write(found, formats.COMPOSE)[1]), ([], []))
+        self.assertNotIn("/volume2/tv", formats.write(found, formats.COMPOSE)[0])
+
     def test_an_organization_is_only_needed_by_a_short_name(self):
         def uses(source): return self.errors("$m = <MOVIES>", f"@f = {source}", "$in = $m(in)", "#a = (@f)", "$in > #a")
         self.assertEqual(uses("filebot:v1"), ["s.hop:3:6: error: <PROCESSORS> has no value: it isn't in stack.env, and has no default here "

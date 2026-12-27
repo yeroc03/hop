@@ -11,7 +11,7 @@
   is read as before.
 - **A version goes after a colon in an address too**: `https://example.org/me/mine:v2`, as in `filebot:v1.0`. It was
   taken for the repository's name. `@v2` still works, and a `.hop` that hop prints has the colon.
-- For Python: `formats.read` takes `more`, values that are about to be in the env file.
+- For Python: `formats.read` takes `more`, values that are about to be in the last env file.
 
 ## 0.6.0
 

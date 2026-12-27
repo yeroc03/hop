@@ -80,7 +80,7 @@ def read(text: str, file: str = "", folder: Path | None = None, env_file: Path |
          find_processor: Callable[[str], str | None] | None = None, more: Mapping[str, str] | None = None) -> Read:
     """A stack from a text, in the form its file's name says or else that it looks like. folder is where its env
     files are; env_file is one to read instead of them, and more is what
-    they're about to have too. Raises HopError, ComposeError, ContractError or FormatError."""
+    the last of them is about to have too. Raises HopError, ComposeError, ContractError or FormatError."""
     form, looked = format_of(file) or looks_like(text), folder is not None or env_file is not None
     if form in (STACK, JSON) and is_graph(text):
         form = GRAPH
@@ -90,7 +90,7 @@ def read(text: str, file: str = "", folder: Path | None = None, env_file: Path |
         compiled = compile_hop(text, find_processor)
         stack = Stack.of(compiled.design, folder, env_file)
         if more:
-            stack = replace(stack, env=stack.env.under(more))
+            stack = replace(stack, env=stack.env.about_to_have(more, env_files_in(stack.design)[-1]))
         if looked and stack.missing():              # with nowhere to look, nobody can tell
             raise HopError([undefined(name, compiled.names.variables.get(name), stack) for name in stack.missing()])
         return Read(stack, form, text, compiled.wrong(stack.env.all_values()), looked)

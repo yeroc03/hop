@@ -49,9 +49,9 @@ class Env:
         """One file for all of them."""
         return cls(instead=read_values([path]))
 
-    def under(self, values: Mapping[str, str]) -> Env:
-        """With more values, for what none of these says."""
-        return replace(self, files={"": values, **self.files})
+    def about_to_have(self, values: Mapping[str, str], file: str) -> Env:
+        """With values that are about to be added to a file, for what none of these says yet."""
+        return replace(self, files={"": values, **self.files, file: self.files.get(file, {})})
 
     def all_values(self) -> dict[str, str]:
         """What fills in the stack's ${NAMES}."""
